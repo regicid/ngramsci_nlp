@@ -1,5 +1,6 @@
 """Section (rubrique) of every presse3 / presse4 article (presse3: Le Figaro, Libération, JDD; presse4: La Croix, Le Parisien,
-Les Échos, Mediapart, Paris Match, Télérama, Valeurs Actuelles; both minus the politique corpus), on cca
+Les Échos, Mediapart, Paris Match, Télérama, Valeurs Actuelles; presse5: CNews, L'Opinion, Sud Ouest; presse6: the
+last national titles (corpora/presse6.yaml); all minus the politique corpus), on cca
 ([RUB_CORPUS=presse4], default presse3):
   python explorer/presse3_rubriques.py join    n-gramsci/rubriques-presse on (media, id) -> <W>/presse3_rub/known.parquet,
                                                unmatched.parquet (doc_id, text[:3000]) for regicid/bert-rubriques
@@ -10,7 +11,10 @@ import pandas as pd
 CORPUS = os.environ.get("RUB_CORPUS", "presse3")
 W = "/sps/humanum/home/bdecourson/ngramsci_work"; O = f"{W}/{CORPUS}_rub"; T = f"{W}/private/{CORPUS}/text"
 MEDIA = {"presse3": ["le_figaro", "liberation", "le_journal_du_dimanche"],
-         "presse4": ["la_croix", "leparisien", "les_echos", "mediapart", "paris_match", "telerama", "valeurs_actuelles"]}[CORPUS]
+         "presse4": ["la_croix", "leparisien", "les_echos", "mediapart", "paris_match", "telerama", "valeurs_actuelles"],
+         "presse5": ["cnews", "l_opinion", "sud_ouest"],
+         "presse6": ["20minutes", "atlantico", "bfmtv", "blast", "challenges", "francesoir", "latribune", "le_capital",
+                     "le_nouvel_observateur", "marianne"]}[CORPUS]
 
 
 def join():

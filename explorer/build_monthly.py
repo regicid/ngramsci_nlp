@@ -8,7 +8,8 @@
 Sections: Le Monde (newspaper « lemonde ») by its rubrique (lemonde_rub/rubriques.parquet: culture, international,
 politique, société, sport, économie); every politique-corpus outlet is section « politique »; presse3 (Le Figaro,
 Libération, JDD outside the politique corpus) by presse3_rub/rubriques.parquet (rubriques-presse + bert-rubriques), presse4
-(La Croix, Le Parisien, Les Échos, Mediapart, Paris Match, Télérama, Valeurs Actuelles) by presse4_rub/rubriques.parquet.
+(La Croix, Le Parisien, Les Échos, Mediapart, Paris Match, Télérama, Valeurs Actuelles) by presse4_rub/rubriques.parquet,
+presse5 (CNews, L'Opinion, Sud Ouest) and presse6 (20 Minutes, BFMTV, Nouvel Obs...) by presse{5,6}_rub/rubriques.parquet.
 Display names have their apostrophes unified (« d’Estaing » -> « d'Estaing »; the keys already were).
 Momentum-free valence: each passage weighted by P(pertinent) x (1 - P(dynamique != 0)) instead of P(pertinent):
 W_nm, S_valence_nm (+ WW_nm, SS_valence_nm, WS_valence_nm): valence_nm = S_valence_nm / W_nm. Momentum passages carry
@@ -34,8 +35,8 @@ from ngramsci.explorer import name_key, norm_apos
 
 W_ = "/sps/humanum/home/bdecourson/ngramsci_work"; OUT = f"{W_}/explorer/monthly"
 RUB = f"{W_}/lemonde_rub/rubriques.parquet"
-RUBS = [RUB] + [f"{W_}/{c}_rub/rubriques.parquet" for c in ("presse3", "presse4")]
-PER_MENTION = ("presse3", "presse4")       # releases without passage lists: momentum-free sums from the board passages
+PER_MENTION = ("presse3", "presse4", "presse5", "presse6")   # releases without passage lists: momentum-free sums from the board passages
+RUBS = [RUB] + [f"{W_}/{c}_rub/rubriques.parquet" for c in PER_MENTION]
 
 
 def board_passages(corpus, k):

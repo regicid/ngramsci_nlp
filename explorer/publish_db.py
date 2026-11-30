@@ -12,7 +12,7 @@ DB_REPO = "regicid/portraits-db"
 W = os.environ.get("NGRAMSCI_WORK", "/sps/humanum/home/bdecourson/ngramsci_work")
 TABLES = {"names", "cells", "cells_year", "totals_month"}
 MAX_TEXT = 200                       # longest text value allowed (names, keys, newspaper/section codes)
-CORPORA = ["lemonde", "politique", "presse3", "presse4"]
+CORPORA = ["lemonde", "politique", "presse3", "presse4", "presse5", "presse6"]
 
 
 def check(db):
