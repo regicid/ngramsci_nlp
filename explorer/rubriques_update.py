@@ -128,7 +128,7 @@ def upload():
     if "## Additions of 30 November 2026" not in r:
         r = r.replace("## Load", readme_note(a).lstrip() + "\n## Load")
         if DEST != REPO:
-            r = r.replace("## Columns", f"[`{REPO}`](https://huggingface.co/datasets/{REPO}) (first run, to 30 June 2026) "
+            r = r.replace("## Columns", f"Extends [`{REPO}`](https://huggingface.co/datasets/{REPO}) (first run, to 30 June 2026) "
                                         "with the additions described below.\n\n## Columns", 1)
             r = r.replace(f"datasets/{REPO}/rubriques_presse.parquet", f"datasets/{DEST}/rubriques_presse.parquet")
             r = r.replace(f"url       = {{https://huggingface.co/datasets/{REPO}}}", f"url       = {{https://huggingface.co/datasets/{DEST}}}")
