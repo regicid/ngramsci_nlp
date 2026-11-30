@@ -2,8 +2,8 @@
 that dataset, on cca:
   python explorer/rubriques_update.py build    -> <W>/rubriques_update/rubriques_presse.parquet (+ added.parquet, report)
   python explorer/rubriques_update.py upload   one commit to n-gramsci/rubriques-presse (parquet + README)
-Sources: <W>/{lemonde,presse3,presse4,presse5,presse6}_rub/classified.parquet (the articles of each run that the
-rubriques-presse join did not find). Key (media, id): presse corpora from the text shards (media, id, date fields),
+Sources, in priority order: the 22 Nov run on every web outlet after the cut (rubriques_new2026), the politique
+extension (recent2026), <W>/{lemonde,presse3..6}_rub/classified.parquet (articles the rubriques-presse join did not find). Key (media, id): presse corpora from the text shards (media, id, date fields),
 Le Monde through the saclay id<->url table (lemonde_rub/url_id.tsv.gz). Rows whose key is already in the dataset are
 dropped (the existing row wins). Same schema, probabilities rounded to 3 decimals like the existing rows; date is the
 day (YYYY-MM-DD) from our text shards, not the outlet's timestamp."""
@@ -14,6 +14,22 @@ W = "/sps/humanum/home/bdecourson/ngramsci_work"; O = f"{W}/rubriques_update"
 REPO = "n-gramsci/rubriques-presse"
 LABELS = ["culture", "international", "politique", "société", "sport", "économie"]
 PRESSE = ["presse3", "presse4", "presse5", "presse6"]
+REC = "/sps/humanum/home/bdecourson/qcoref/student/pol/recent2026"
+NEW = "/sps/humanum/home/bdecourson/rubriques_new2026"
+
+
+def loaders(c):
+    """new2026: every article of the 32 web outlets, 1 Jul - 23 Nov 2026 (cca run of 22 Nov, in_/out_*.parquet);
+    recent2026: the politique-corpus extension of 21 Nov (1 Jul - 21 Nov). doc_id = media_id."""
+    if c == "new2026":
+        cl = pd.concat([pd.read_parquet(f) for f in sorted(glob.glob(f"{NEW}/out_*.parquet"))])
+        k = pd.concat([pd.read_parquet(f, columns=["doc_id", "media", "date"]) for f in sorted(glob.glob(f"{NEW}/in_*.parquet"))])
+    else:
+        cl = pd.read_parquet(f"{REC}_rubriques.parquet")
+        k = pd.read_parquet(f"{REC}.parquet", columns=["doc_id", "media", "date"])
+    k["id"] = [d[len(m) + 1:] for d, m in zip(k.doc_id, k.media)]
+    k["date"] = k.date.astype(str).str[:10]
+    return cl, k
 
 
 def keys_presse(c, ids):
@@ -43,9 +59,12 @@ def build():
     have = set(zip(old.column("media").to_pylist(), old.column("id").to_pylist()))
     print("existing rows", old.num_rows, flush=True)
     parts = []
-    for c in ["lemonde"] + PRESSE:
-        cl = pd.read_parquet(f"{W}/{c}_rub/classified.parquet")
-        k = keys_lemonde(set(cl.doc_id)) if c == "lemonde" else keys_presse(c, set(cl.doc_id))
+    for c in ["new2026", "recent2026", "lemonde"] + PRESSE:     # first source wins on a duplicate key
+        if c in ("new2026", "recent2026"):
+            cl, k = loaders(c)
+        else:
+            cl = pd.read_parquet(f"{W}/{c}_rub/classified.parquet")
+            k = keys_lemonde(set(cl.doc_id)) if c == "lemonde" else keys_presse(c, set(cl.doc_id))
         d = cl.merge(k, on="doc_id")
         new = ~pd.Series([(m, i) in have for m, i in zip(d.media, d.id)], index=d.index)
         print(c, "classified", len(cl), "with a key", len(d), "already in the dataset", int((~new).sum()), flush=True)
