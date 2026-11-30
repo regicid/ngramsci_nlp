@@ -101,8 +101,9 @@ def readme_note(a):
 
 {len(a):,} rows added, classified with the same model while building `regicid/propp-press`:
 
-- {int(late.sum()):,} articles published after 30 June 2026, from {a[late].media.nunique()} outlets: every article of the
-  32 web outlets of the first run from 1 July to {full}, plus Le Monde and Télérama, so the dataset now runs to {full}
+- {int(late.sum()):,} articles published after 30 June 2026, from {a[late].media.nunique()} outlets: every article of 32
+  web outlets from 1 July to {full}, plus Le Monde and Télérama, so the dataset now runs to {full} for all outlets but
+  Gala, Voici, Society, Agence API, Le Marin and Voiles et Voiliers
   (a few later articles of CNews, Sud Ouest and L'Opinion, to {a[late].date.max()}, are in too);
 - {int((~late).sum()):,} older (or undated) articles the first run did not have, mostly {top}.
 
