@@ -12,6 +12,7 @@ import numpy as np, pandas as pd, pyarrow as pa, pyarrow.parquet as pq
 
 W = "/sps/humanum/home/bdecourson/ngramsci_work"; O = f"{W}/rubriques_update"
 REPO = "n-gramsci/rubriques-presse"
+DEST = os.environ.get("RUB_DEST", "regicid/rubriques-presse")   # n-gramsci is at its private storage limit (2026-11-30)
 LABELS = ["culture", "international", "politique", "société", "sport", "économie"]
 PRESSE = ["presse3", "presse4", "presse5", "presse6"]
 REC = "/sps/humanum/home/bdecourson/qcoref/student/pol/recent2026"
@@ -126,6 +127,11 @@ def upload():
     r = open(hf_hub_download(REPO, "README.md", repo_type="dataset")).read()
     if "## Additions of 30 November 2026" not in r:
         r = r.replace("## Load", readme_note(a).lstrip() + "\n## Load")
+        if DEST != REPO:
+            r = r.replace("## Columns", f"[`{REPO}`](https://huggingface.co/datasets/{REPO}) (first run, to 30 June 2026) "
+                                        "with the additions described below.\n\n## Columns", 1)
+            r = r.replace(f"datasets/{REPO}/rubriques_presse.parquet", f"datasets/{DEST}/rubriques_presse.parquet")
+            r = r.replace(f"url       = {{https://huggingface.co/datasets/{REPO}}}", f"url       = {{https://huggingface.co/datasets/{DEST}}}")
         for old, new in [("Topic of **31.8 million articles**", f"Topic of **{tot / 1e6:.1f} million articles**"),
                          ("up to **30 June 2026**", f"up to **{int(d)} {['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][int(m)]} {y}**"),
                          ("Rubrique de 31,8 millions", f"Rubrique de {tot / 1e6:.1f} millions".replace(".", ",")),
@@ -134,7 +140,8 @@ def upload():
             r = r.replace(old, new)
     open(f"{O}/README.md", "w").write(r)
     a = HfApi()
-    print(a.upload_folder(repo_id=REPO, repo_type="dataset", folder_path=O,
+    a.create_repo(DEST, repo_type="dataset", private=True, exist_ok=True)
+    print(a.upload_folder(repo_id=DEST, repo_type="dataset", folder_path=O,
                           allow_patterns=["rubriques_presse.parquet", "README.md"],
                           commit_message=f"+{n:,} articles classified by regicid/bert-rubriques: 1 July - {end}, and older "
                                          f"articles the first run missed (Sud Ouest, Mediapart...)"), flush=True)
