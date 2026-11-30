@@ -70,6 +70,9 @@ def build():
         print(c, "classified", len(cl), "with a key", len(d), "already in the dataset", int((~new).sum()), flush=True)
         parts.append(d[new].assign(run=c))
     a = pd.concat(parts).drop_duplicates(["media", "id"])
+    junk = (a.date != "") & ~a.date.str.match(r"\d{4}-\d{2}-\d{2}")       # CSV header lines read as articles (date « date_publi »)
+    print("dropped (not an article):", a[junk][["media", "id", "date"]].to_dict("records"), flush=True)
+    a = a[~junk]
     p = a[[f"p_{l}" for l in LABELS]].to_numpy(np.float32)
     a["rubrique"] = [LABELS[i] for i in p.argmax(1)]
     a["score"] = p.max(1).round(3)
@@ -87,35 +90,53 @@ def build():
     print("BUILD DONE", chk.metadata.num_rows, "rows", flush=True)
 
 
-README_NOTE = """
+def readme_note(a):
+    late = a.date >= "2026-07-01"
+    early = a[~late & (a.date != "")].groupby("media").agg(n=("date", "size"), y0=("date", "min"), y1=("date", "max"))
+    early = early.sort_values("n", ascending=False)
+    top = ", ".join(f"{m} {r.n:,} ({r.y0[:4]}-{r.y1[:4]})" for m, r in early.head(4).iterrows())
+    return f"""
 ## Additions of 30 November 2026
 
-{n:,} rows added for articles the first run did not cover (mostly published after 30 June 2026, and Sud Ouest years
-missing from the first run: 2010-2012, 2021-2026), classified with the same model while building the propp-press
-corpora: Le Monde, Le Figaro, Libération, JDD, La Croix, Le Parisien, Les Échos, Mediapart, Paris Match, Télérama,
-Valeurs Actuelles, CNews, L'Opinion, Sud Ouest, 20 Minutes, BFMTV, Le Nouvel Obs, Atlantico, Challenges, Capital,
-La Tribune, France-Soir, Marianne, Blast. For these rows `date` is the day (`YYYY-MM-DD`) and the model read the first
-3,000 characters (then 512 tokens). Coverage after 30 June 2026 is therefore partial: only these outlets, and for most
-of them not their political articles (those were classified in a separate run, not included here).
+{len(a):,} rows added, classified with the same model while building `regicid/propp-press`:
+
+- {int(late.sum()):,} articles of 1 July to {a[late].date.max()} from {a[late].media.nunique()} outlets (every article of
+  the web outlets, plus Le Monde and Télérama), so the dataset now runs to {a[late].date.max()};
+- {int((~late).sum()):,} older articles the first run did not have, mostly {top}.
+
+For these rows `date` is the day (`YYYY-MM-DD`; empty for the {int((a.date == "").sum()):,} articles our copy has no
+date for) and the model read the first 3,000 characters of the title and text (then 512 tokens).
 """
+
+
+def readme_preview():
+    from huggingface_hub import hf_hub_download
+    return readme_note(pd.read_parquet(f"{O}/added.parquet", columns=["media", "date"]))
 
 
 def upload():
     from huggingface_hub import HfApi, hf_hub_download
-    n = pq.ParquetFile(f"{O}/added.parquet").metadata.num_rows
+    a = pd.read_parquet(f"{O}/added.parquet", columns=["media", "date"]); n = len(a)
     tot = pq.ParquetFile(f"{O}/rubriques_presse.parquet").metadata.num_rows
+    end = a[a.date >= "2026-07-01"].date.max()
+    d, m, y = end[8:], end[5:7], end[:4]
     r = open(hf_hub_download(REPO, "README.md", repo_type="dataset")).read()
     if "## Additions of 30 November 2026" not in r:
-        r = r.replace("## Load", README_NOTE.format(n=n).lstrip() + "\n## Load")
-        r = r.replace("Topic of **31.8 million articles**", f"Topic of **{tot / 1e6:.1f} million articles**")
+        r = r.replace("## Load", readme_note(a).lstrip() + "\n## Load")
+        for old, new in [("Topic of **31.8 million articles**", f"Topic of **{tot / 1e6:.1f} million articles**"),
+                         ("up to **30 June 2026**", f"up to **{int(d)} {['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][int(m)]} {y}**"),
+                         ("Rubrique de 31,8 millions", f"Rubrique de {tot / 1e6:.1f} millions".replace(".", ",")),
+                         ("jusqu'au 30/06/2026 inclus", f"jusqu'au {d}/{m}/{y} inclus")]:
+            assert old in r, old
+            r = r.replace(old, new)
     open(f"{O}/README.md", "w").write(r)
     a = HfApi()
     print(a.upload_folder(repo_id=REPO, repo_type="dataset", folder_path=O,
                           allow_patterns=["rubriques_presse.parquet", "README.md"],
-                          commit_message=f"+{n:,} articles classified by regicid/bert-rubriques for the propp-press corpora "
-                                         f"(mostly after 30/06/2026; Sud Ouest gaps)"), flush=True)
+                          commit_message=f"+{n:,} articles classified by regicid/bert-rubriques: 1 July - {end}, and older "
+                                         f"articles the first run missed (Sud Ouest, Mediapart...)"), flush=True)
     print("UPLOAD DONE", flush=True)
 
 
 if __name__ == "__main__":
-    {"build": build, "upload": upload}[sys.argv[1]]()
+    {"build": build, "upload": upload, "readme": lambda: print(readme_preview())}[sys.argv[1]]()
