@@ -92,6 +92,7 @@ def build():
 
 def readme_note(a):
     late = a.date >= "2026-07-01"
+    full = a[a.run == "new2026"].date.max()                      # the run on every web outlet ends here
     early = a[~late & (a.date != "")].groupby("media").agg(n=("date", "size"), y0=("date", "min"), y1=("date", "max"))
     early = early.sort_values("n", ascending=False)
     top = ", ".join(f"{m} {r.n:,} ({r.y0[:4]}-{r.y1[:4]})" for m, r in early.head(4).iterrows())
@@ -100,9 +101,10 @@ def readme_note(a):
 
 {len(a):,} rows added, classified with the same model while building `regicid/propp-press`:
 
-- {int(late.sum()):,} articles of 1 July to {a[late].date.max()} from {a[late].media.nunique()} outlets (every article of
-  the web outlets, plus Le Monde and Télérama), so the dataset now runs to {a[late].date.max()};
-- {int((~late).sum()):,} older articles the first run did not have, mostly {top}.
+- {int(late.sum()):,} articles published after 30 June 2026, from {a[late].media.nunique()} outlets: every article of the
+  32 web outlets of the first run from 1 July to {full}, plus Le Monde and Télérama, so the dataset now runs to {full}
+  (a few later articles of CNews, Sud Ouest and L'Opinion, to {a[late].date.max()}, are in too);
+- {int((~late).sum()):,} older (or undated) articles the first run did not have, mostly {top}.
 
 For these rows `date` is the day (`YYYY-MM-DD`; empty for the {int((a.date == "").sum()):,} articles our copy has no
 date for) and the model read the first 3,000 characters of the title and text (then 512 tokens).
@@ -111,14 +113,14 @@ date for) and the model read the first 3,000 characters of the title and text (t
 
 def readme_preview():
     from huggingface_hub import hf_hub_download
-    return readme_note(pd.read_parquet(f"{O}/added.parquet", columns=["media", "date"]))
+    return readme_note(pd.read_parquet(f"{O}/added.parquet", columns=["media", "date", "run"]))
 
 
 def upload():
     from huggingface_hub import HfApi, hf_hub_download
-    a = pd.read_parquet(f"{O}/added.parquet", columns=["media", "date"]); n = len(a)
+    a = pd.read_parquet(f"{O}/added.parquet", columns=["media", "date", "run"]); n = len(a)
     tot = pq.ParquetFile(f"{O}/rubriques_presse.parquet").metadata.num_rows
-    end = a[a.date >= "2026-07-01"].date.max()
+    end = a[a.run == "new2026"].date.max()
     d, m, y = end[8:], end[5:7], end[:4]
     r = open(hf_hub_download(REPO, "README.md", repo_type="dataset")).read()
     if "## Additions of 30 November 2026" not in r:
