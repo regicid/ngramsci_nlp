@@ -80,8 +80,9 @@ def sections(corpus):
 _LMD = []
 def lemonde_dates():
     if not _LMD:
-        d = pa.concat_tables([pq.read_table(f, columns=["doc_id", "date"]) for f in sorted(glob.glob(f"{LEMONDE_TEXT}/*.parquet"))])
-        d = d.to_pandas().drop_duplicates("doc_id").set_index("doc_id")["date"].astype(str).str[:10]
+        import pandas as pd                    # string / large_string across the text shards: concat in pandas
+        d = pd.concat([pq.read_table(f, columns=["doc_id", "date"]).to_pandas() for f in sorted(glob.glob(f"{LEMONDE_TEXT}/*.parquet"))])
+        d = d.drop_duplicates("doc_id").set_index("doc_id")["date"].astype(str).str[:10]
         _LMD.append(d)
     return _LMD[0]
 
