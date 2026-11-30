@@ -205,7 +205,7 @@ df = pd.read_parquet("hf://datasets/regicid/propp-press/data/qwen4b/characters/n
 
 ## Original propp_fr run (`propp_*`)
 
-The first run, with propp_fr's own coreference, on 12 outlets: `data/propp/{{characters,entities}}/<outlet>/`, configs
+The first run, with propp_fr's own coreference, on {n_propp} outlets: `data/propp/{{characters,entities}}/<outlet>/`, configs
 `propp_characters` and `propp_entities` (one split per outlet). Unchanged, only moved (it was `data/characters/` and
 `data/entities/`).
 """
@@ -229,7 +229,7 @@ def readme(old, news, propp_outlets):
                [x for o in propp_outlets for x in (f"  - split: {o}", f"    path: data/propp/{d}/{o}/*.parquet")]
     front = old.split("\n---\n", 1)[0] if old.startswith("---") else "---"
     front = re.sub(r"configs:\n(?:[ -].*\n?)*", "", front + "\n").rstrip("\n")
-    return f"{front}\n" + "\n".join(cfg) + "\n---\n" + head + README_LAYOUT.format(n_news=len(news)) + "\n" + rest
+    return f"{front}\n" + "\n".join(cfg) + "\n---\n" + head + README_LAYOUT.format(n_news=len(news), n_propp=len(propp_outlets)) + "\n" + rest
 
 
 def publish():
