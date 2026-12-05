@@ -58,6 +58,26 @@ class Worker:
         _, o = S.producer(name)
         return self.store_of(o).done(o)
 
+    def rebuildable(self, name: str) -> set[int]:
+        """Shards whose private output `name` is missing here but can be rebuilt here by its `rebuild` stage."""
+        _, o = S.producer(name)
+        if not (o.private and o.rebuild):
+            return set()
+        r = S.get(o.rebuild)
+        ks = set(range(self.c.n_shards))
+        for n in r.inputs:
+            ks &= self.available(n)
+        return ks - self.available(name)
+
+    def ensure_private(self, st, k):
+        """Rebuild, on this site, the private inputs of (st, k) that were made on another site."""
+        for name in st.inputs:
+            _, o = S.producer(name)
+            if o.private and o.rebuild and k not in self.priv.done(o):
+                r = S.get(o.rebuild)
+                _log(f"{st.name} shard {k}: no {name} on this site (made elsewhere), rebuilding it with {r.name}")
+                self.run_one(r, k)
+
     def scratch(self, st, k):
         return os.path.join(self.work, "scratch", self.c.name, st.name, S.shard_name(k))
 
@@ -93,7 +113,7 @@ class Worker:
                 continue
             ready = set(todo)
             for name in st.inputs:
-                ready &= self.available(name)
+                ready &= self.available(name) | self.rebuildable(name)
             if len(ready) < len(todo):
                 waiting = True
             if not ready:
@@ -108,7 +128,10 @@ class Worker:
                     if k in ready and not (claims.get(k) and time.time() - claims[k][0] < ttl * 3600)]
             if not free:
                 continue
-            won = cl.claim_many(st.name, free[:self.batch_size(st)], ttl)
+            # at most half of what is free: a batch sized on small first shards must not take every shard left (the
+            # other workers would find nothing free and exit, and the tail would run on one worker; 2026-12-05)
+            n = min(self.batch_size(st), max(3, (len(free) + 1) // 2))     # (small batches are not worth splitting)
+            won = cl.claim_many(st.name, free[:n], ttl)
             if won is None:
                 return None, None, True                       # board unreachable (e.g. HTTP 429): retry later
             done = self.store_of(st.done_output).done(st.done_output, refresh=True)
@@ -132,6 +155,7 @@ class Worker:
         return self.states[st.name]
 
     def run_one(self, st, k):
+        self.ensure_private(st, k)
         scratch = self.scratch(st, k); os.makedirs(scratch, exist_ok=True)
         ctx = S.Ctx(corpus=self.c, site=self.site, scratch=scratch, log=_log, deadline=self.t0 + self.max_s)
         cache = os.path.join(self.work, "cache", self.c.name)

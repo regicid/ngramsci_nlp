@@ -1,0 +1,19 @@
+# The newest articles of every outlet (saclay CSVs of 5 Dec 2026): every article dated 23 Nov -> 5 Dec 2026 (Le Monde:
+# from 19 Nov, its corpus stops on 18 Nov) of every scraped outlet except agence_api, gala, voici, l_equipe (scrape
+# stopped in Oct), le_marin, voiles_et_voiliers, society, ouest_france_fil, minus the doc_ids already in politique /
+# presse3-6: 63,332 articles in 40 shards (one per outlet chunk of <= 5,000; saclay /data/qcoref_presse7: extract_recent.py, prior_ids_nov.txt, shards/shards.tsv).
+# Includes outlets so far processed only through politique (regional titles) and L'Humanité (new).
+name: presse7
+n_shards: 40
+hub_repo: regicid/qcoref-presse7-work          # private board
+source: {host: saclay, dir: /data/qcoref_presse7/shards, pattern: "shard_{k:05d}.jsonl.gz"}
+ttl_hours: {parse_ner: 3, qwen: 6}
+params:
+  parse_ner: {k: 10}
+  qwen: {single_process: true}
+  quotes: {compute_type: float16, split: chunks}
+  # every singular person chain, name-free input (naming = post-processing), as decided on 2026-11-23
+  portrayal: {seeds: [0], exclude_possessive: true, revision: 678e23cc21ff9026f5a183ef7905ee5a0ac119d3,
+              surnames_file: data/surnames.json, score_all: true}
+layout:
+  portrayal: portrayal_all/shard_{k:05d}.parquet

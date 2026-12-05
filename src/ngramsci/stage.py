@@ -7,7 +7,8 @@ A stage turns the inputs of one shard into outputs. It declares:
   * `gpu`     : whether it needs a GPU.
 Public outputs go to the store shared by all machines (the HF hub board, or a shared disk). Private outputs (article
 text, token tables: anything that contains the articles themselves) stay in the site's private store, so a stage
-with private inputs only runs on a site that holds them.
+with private inputs only runs on a site that holds them, unless the input declares a `rebuild` stage: then a worker
+that lacks it runs that stage first, on its own site (the token tables of a shard parsed elsewhere are re-parsed).
 
 A stage is done for a shard when its `done` output exists (written last, or in the same hub commit as the others).
 `load()` runs once per process (models); `run()` once per shard."""
@@ -23,6 +24,8 @@ class Output:
     name: str
     pattern: str                 # relative path, formatted with k (shard number), e.g. "mentions/shard_{k:05d}.ner.parquet"
     private: bool = False
+    rebuild: str | None = None   # private output only: a stage that recomputes it from inputs every site can get, so a
+                                 # consumer on another site rebuilds it instead of waiting for it forever (tokens <- parse)
 
     def path(self, k: int, layout: dict | None = None) -> str:
         return (layout or {}).get(self.name, self.pattern).format(k=k)

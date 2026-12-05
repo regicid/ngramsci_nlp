@@ -294,3 +294,77 @@ def test_release_characters_with_portrayal():
     assert r.full_name == "Marine Le Pen" and r.portrayal_n == 2 and abs(r.portrayal_valence - 0.4) < 1e-6   # (1*.6 + .5*0)/1.5
     assert [x["valence_pos"] for x in r.portrayal] == [0.6, 0.0]                                            # text order
     assert out.iloc[0].portrayal_n == 0 and out.iloc[0].portrayal == [] and pd.isna(out.iloc[0].full_name)
+
+
+# a private output another site can rebuild (as tokens <- parse): t_mk writes it with a public marker on site A,
+# t_redo rebuilds it from the text, t_use needs it (+ the public marker) and runs on site B
+def _mk(k, inp, out, state, ctx):
+    rows = [json.loads(l) for l in gzip.open(inp["text"], "rt")]
+    with gzip.open(out["toks"], "wt") as f:
+        f.write("\n".join(r["text"].split()[0] for r in rows))
+    json.dump({"n": len(rows)}, open(out["mk_done"], "w"))
+    return {}
+
+
+def _redo(k, inp, out, state, ctx):
+    rows = [json.loads(l) for l in gzip.open(inp["text"], "rt")]
+    with gzip.open(out["toks"], "wt") as f:
+        f.write("\n".join(r["text"].split()[0] for r in rows))
+    return {}
+
+
+def _use(k, inp, out, state, ctx):
+    json.dump({"toks": gzip.open(inp["toks"], "rt").read().split("\n")}, open(out["used"], "w"))
+    return {}
+
+
+TOKS = S.Output("toks", "toks/shard_{k:05d}.txt.gz", private=True, rebuild="t_redo")
+S.register(S.Stage("t_mk", inputs=["text"], env="x", gpu=False, run=_mk, done="mk_done",
+                   outputs=[TOKS, S.Output("mk_done", "mk/shard_{k:05d}.json")]))
+S.register(S.Stage("t_redo", inputs=["text"], env="x", gpu=False, run=_redo, outputs=[TOKS]))
+S.register(S.Stage("t_use", inputs=["text", "toks", "mk_done"], env="x", gpu=False, run=_use,
+                   outputs=[S.Output("used", "used/shard_{k:05d}.json")]))
+
+
+def test_private_input_made_elsewhere_is_rebuilt(tmp_path):
+    """Shards 0-1 made on site A (its private toks stay there): B, which also holds the text, rebuilds toks itself
+    instead of waiting for them forever, then runs t_use; on its own shard 2 it uses its own toks."""
+    corpus = Corpus(name="toy", n_shards=3)
+    board = DiskStore(str(tmp_path / "board"))
+    pa, pb = DiskStore(str(tmp_path / "privA")), DiskStore(str(tmp_path / "privB"))
+    for k in range(3):
+        _text(str(tmp_path / "privA"), k); _text(str(tmp_path / "privB"), k)
+    site = lambda n: Site(name=n, ssh=None, code=".", work=str(tmp_path / n))
+    Worker(corpus, site("A"), ["t_mk"], board=board, private=pa, poll=0, shards=[0, 1]).loop()
+    Worker(corpus, site("B"), ["t_mk"], board=board, private=pb, poll=0, shards=[2]).loop()
+    assert pb.done(TOKS) == {2}
+    wb = Worker(corpus, site("B"), ["t_use"], board=board, private=pb, poll=0)
+    wb.loop()
+    assert board.done(S.get("t_use").done_output) == {0, 1, 2}
+    assert pb.done(TOKS) == {0, 1, 2}                       # rebuilt on B
+    assert json.load(open(tmp_path / "board" / "used" / "shard_00001.json")) == {"toks": ["Bonjour"] * 3}
+    assert not os.path.exists(tmp_path / "board" / "toks")  # still private
+
+
+def test_tokens_are_rebuildable():
+    assert S.producer("tokens")[1].rebuild == "parse" and S.get("parse").inputs == ["text"]
+
+
+def test_launch_warns_about_private_outputs():
+    from ngramsci.launch import private_warnings
+    w = private_warnings(Site(name="w", ssh=None, code=".", work=".", stages={"parse_ner": ["ada"]}), ["parse_ner"])
+    assert any("tokens" in x and "assemble" in x and "parse" in x for x in w)
+    assert not private_warnings(Site(name="c", ssh=None, code=".", work=".",
+                                     stages={"parse_ner": ["v"], "assemble": ["h"], "parse": ["v"]}), ["parse_ner"])
+
+
+def test_batch_leaves_work_for_other_workers(tmp_path):
+    """A worker whose first shards were fast must not claim every shard left."""
+    board = DiskStore(str(tmp_path / "board")); priv = DiskStore(str(tmp_path / "priv"))
+    for k in range(20):
+        _text(str(tmp_path / "priv"), k)
+    w = Worker(Corpus(name="toy", n_shards=20), Site(name="A", ssh=None, code=".", work=str(tmp_path / "w")), ["t_upper"],
+               board=board, private=priv, poll=0)
+    w.secs["t_upper"] = [1.0]                      # 1 s per shard: a 30-min batch would be every shard
+    st, k, _ = w.pick()
+    assert 1 + len(w.queue) == 10                  # half of the 20 free shards

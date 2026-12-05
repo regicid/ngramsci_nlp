@@ -17,7 +17,7 @@ from ..stage import Output, Stage, register
 from ..textio import read_text, write_jsonl_gz
 
 LONG = 100_000
-TOKENS = Output("tokens", "tokens/shard_{k:05d}.parquet", private=True)
+TOKENS = Output("tokens", "tokens/shard_{k:05d}.parquet", private=True, rebuild="parse")   # tokens made elsewhere: re-parse here
 
 
 def load(ctx):

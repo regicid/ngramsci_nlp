@@ -1,0 +1,17 @@
+# Radio transcriptions (radio/data-radio/production/csv on saclay, 5 Dec 2026): France Inter, franceinfo, France Culture,
+# RTL, RMC, 16 Nov -> 5 Dec 2026, one hour (Paris time) = one document, 2,280 hours in 23 shards of <= 100 hours
+# (saclay /data/qcoref_radio: extract_radio.py, shards/shards.tsv). Text = '///' + transcript (no title).
+name: radio
+n_shards: 23
+hub_repo: regicid/qcoref-radio-work          # private board
+source: {host: saclay, dir: /data/qcoref_radio/shards, pattern: "shard_{k:05d}.jsonl.gz"}
+ttl_hours: {parse_ner: 3, qwen: 6}
+params:
+  parse_ner: {k: 10}
+  qwen: {single_process: true}
+  quotes: {compute_type: float16, split: chunks}
+  # every singular person chain, name-free input (naming = post-processing), as decided on 2026-11-23
+  portrayal: {seeds: [0], exclude_possessive: true, revision: 678e23cc21ff9026f5a183ef7905ee5a0ac119d3,
+              surnames_file: data/surnames.json, score_all: true}
+layout:
+  portrayal: portrayal_all/shard_{k:05d}.parquet

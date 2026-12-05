@@ -67,10 +67,29 @@ def render(site, part, corpus_file, sites_file, stage_names, starts, job_name, e
     return "\n".join(l for l in lines if l is not None)
 
 
+def private_warnings(site, stage_names) -> list[str]:
+    """Private outputs made here stay here: say so when this site cannot run the stages that read them (they will
+    rebuild them on their own site if the output declares a `rebuild` stage, at the cost of redoing that work)."""
+    S.load_all(); out = []
+    for n in stage_names:
+        for o in S.get(n).outputs:
+            if not o.private:
+                continue
+            users = [s.name for s in S.REGISTRY.values() if o.name in s.inputs and not s.name.startswith("t_")]
+            missing = [u for u in users if u not in site.stages]
+            if missing:
+                how = (f"they will re-run {o.rebuild} on their own site" if o.rebuild else "they will wait for it forever")
+                out.append(f"{n} on {site.name} keeps its {o.name} there, but {site.name} has no partition for "
+                           f"{', '.join(missing)}: {how}")
+    return out
+
+
 def launch(corpus, corpus_file, sites, sites_file, site_name, stage_names, jobs=1, partition=None, yes=False,
            pull=True, dry=False, offset=0, total_jobs=None, extra_env=None):
     site = sites[site_name]
     part = pick_partition(site, stage_names, partition)
+    for w in private_warnings(site, stage_names):
+        print(f"warning: {w}")
     if part.ask and not yes:
         raise SystemExit(f"{site.name}:{part.name} is quota-limited: add --yes to really launch there")
     n_workers = (total_jobs or jobs) * part.workers
