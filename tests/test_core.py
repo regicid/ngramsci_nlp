@@ -368,3 +368,38 @@ def test_batch_leaves_work_for_other_workers(tmp_path):
     w.secs["t_upper"] = [1.0]                      # 1 s per shard: a 30-min batch would be every shard
     st, k, _ = w.pick()
     assert 1 + len(w.queue) == 10                  # half of the 20 free shards
+
+
+def test_flux_ingest_and_chain(tmp_path):
+    """Daily run: bucket lots -> new, recent, non-excluded rows -> day shards; stages grouped by partition."""
+    import gzip, types
+    from ngramsci import flux, config as C, stage as S
+    lot = tmp_path / "lot.csv.gz"
+    with gzip.open(lot, "wt", encoding="utf-8", newline="") as g:
+        g.write('1,https://a/1,T1,,2026-12-05T10:00:00+01:00,pol,,"corps, un"\n'
+                '2,https://a/2,T2,,2020-01-01T10:00:00+01:00,pol,,"vieux"\n'
+                'rtl_20261205_08,,"RTL, 5/12",,2026-12-05T08:00:00+01:00,,,"bonjour à tous"\n')
+
+    class Api:
+        def __init__(self, files): self.files = files
+        def list_bucket_tree(self, b, prefix, recursive): return [types.SimpleNamespace(path=p, size=lot.stat().st_size) for p in self.files]
+        def download_bucket_files(self, b, pairs):
+            for _, dst in pairs: shutil.copy(lot, dst)
+    import shutil
+    corpus = C.Corpus(name="fx", n_shards=1, source={"bucket": "b/x", "prefix": "lots"})
+    api = Api(["lots/le_figaro/le_figaro__0-10.csv.gz", "lots/gala/gala__0-10.csv.gz"])
+    out = flux.ingest(corpus, str(tmp_path / "flux"), "2026-12-06", 5000, 10, {"gala"}, True, str(tmp_path / "c"), api=api)
+    rows = [json.loads(l) for l in gzip.open(out[0], "rt")]
+    by = {r["doc_id"]: r for r in rows}
+    assert set(by) == {"le_figaro_1", "le_figaro_rtl_20261205_08"} and by["le_figaro_1"]["text"] == "T1///corps, un"
+    radio = C.Corpus(name="fr", n_shards=1, source={"bucket": "b/r", "prefix": "lots", "media_prefix": "radio_"})
+    out_r = flux.ingest(radio, str(tmp_path / "flux"), "2026-12-06", 200, 10, set(), False, str(tmp_path / "c"),
+                        api=Api(["lots/radio_rtl/radio_rtl__0-10.csv.gz"]))
+    r = {x["doc_id"]: x for x in map(json.loads, gzip.open(out_r[0], "rt"))}["rtl_20261205_08"]
+    assert (r["doc_id"], r["media"], r["text"]) == ("rtl_20261205_08", "rtl", "///bonjour à tous")
+    # nothing new the second time (lots received, ids seen)
+    assert flux.ingest(corpus, str(tmp_path / "flux"), "2026-12-06", 5000, 10, {"gala"}, True, str(tmp_path / "c"), api=api) == []
+    S.load_all()
+    site = types.SimpleNamespace(name="s", partitions={"v": 1, "h": 1, "c": 1},
+                                 stages={"parse_ner": ["v"], "quotes": ["v"], "qwen": ["h"], "assemble": ["c"], "quote_links": ["c"], "portrayal": ["v"]})
+    assert flux.groups(site, flux.DEFAULT_STAGES) == [("v", ["parse_ner", "quotes"]), ("h", ["qwen"]), ("c", ["assemble", "quote_links"]), ("v", ["portrayal"])]

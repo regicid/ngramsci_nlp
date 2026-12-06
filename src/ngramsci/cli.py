@@ -80,6 +80,33 @@ def cmd_ship_text(a):
     print(f"{dst.name}: {out.stdout.strip()} text shards in {dest}")
 
 
+def cmd_daily(a):
+    from . import flux
+    corpus = C.load_corpus(a.corpus); sites = _sites(a); site = C.local_site(sites, a.site)
+    sites_file = str(C.find_sites_file(a.sites).resolve())
+    f = corpus.params.get("flux") or {}
+    try:
+        flux.daily(corpus, os.path.abspath(a.corpus), site, sites_file, a.flux_dir or f.get("dir") or os.path.join(site.work, "flux"),
+                   stages=a.stages.split(",") if a.stages else f.get("stages"), day=a.day, chunk=f.get("chunk", 5000),
+                   min_days=f.get("min_days", 10), exclude=f.get("exclude", []), title=f.get("title", True),
+                   catchup=a.catchup, max_tries=a.max_tries, publish_repo=f.get("publish_repo"),
+                   env_publish=flux_publish_env(site), dry=a.dry, no_ingest=a.no_ingest)
+    finally:
+        if a.resubmit and not a.dry:
+            flux.resubmit(site, sys.argv[1:], a.resubmit, a.scheduler_partition)
+
+
+def flux_publish_env(site):
+    from .launch import activation
+    return activation(site, "flux")
+
+
+def cmd_daily_publish(a):
+    from . import flux
+    from pathlib import Path
+    flux.publish_day(C.load_corpus(a.corpus), Path(a.day_dir), a.repo)
+
+
 def cmd_publish(a):
     """Disk store -> hub board, batched: up to --max shards per commit, every --period s, until nothing is left."""
     import time
@@ -176,6 +203,15 @@ def main(argv=None):
     p.add_argument("--chunk", type=int, default=5000); p.add_argument("--procs", type=int, default=12)
     p.add_argument("--require-prefix", default="/data/", help="refuse outputs outside this prefix (saclay: the root disk is small)")
 
+    p = sp.add_parser("daily", help="ingest the newest lots of the corpus's bucket and run the stages on them (flux.py)")
+    p.set_defaults(f=cmd_daily); p.add_argument("--corpus", required=True); p.add_argument("--site")
+    p.add_argument("--stages"); p.add_argument("--day", help="day dir to ingest into (default: today)")
+    p.add_argument("--flux-dir"); p.add_argument("--catchup", type=int, default=7); p.add_argument("--max-tries", type=int, default=3)
+    p.add_argument("--dry", action="store_true"); p.add_argument("--no-ingest", action="store_true")
+    p.add_argument("--resubmit", metavar="HH:MM", help="then queue the same command for tomorrow at HH:MM (no cron needed)")
+    p.add_argument("--scheduler-partition", default="htc")
+    p = sp.add_parser("daily-publish"); p.set_defaults(f=cmd_daily_publish)
+    p.add_argument("--corpus", required=True); p.add_argument("--day-dir", required=True); p.add_argument("--repo", required=True)
     p = sp.add_parser("shard"); p.set_defaults(f=cmd_shard); p.add_argument("chunks"); p.add_argument("shards")
     p = sp.add_parser("merge-qwen"); p.set_defaults(f=cmd_merge_qwen)
     p.add_argument("--adapter", default="lattice-nlp/Qwen3.5-4B_inline_coreference_resolution"); p.add_argument("--out", required=True)

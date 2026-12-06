@@ -1,0 +1,16 @@
+# Daily run on the newest radio hours (flux.py): one hour = one document, text = '///' + transcript. Needs read access to the radio bucket.
+# n_shards is unused (each day dir has its own shards); hub_repo unused (fused mode, disk only).
+name: flux_radio
+n_shards: 1
+source: {bucket: corto2corto/transfert-radio, prefix: lots, media_prefix: radio_}
+params:
+  flux: {chunk: 200, min_days: 10, title: false, publish_repo: regicid/qcoref-flux,
+         exclude: [],
+         stages: [parse_ner, quotes, qwen, assemble, quote_links, portrayal]}
+  parse_ner: {k: 10}
+  qwen: {single_process: true}
+  quotes: {compute_type: float16, split: chunks}
+  portrayal: {seeds: [0], exclude_possessive: true, revision: 678e23cc21ff9026f5a183ef7905ee5a0ac119d3,
+              surnames_file: data/surnames.json, score_all: true}
+layout:
+  portrayal: portrayal_all/shard_{k:05d}.parquet

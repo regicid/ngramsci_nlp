@@ -1,0 +1,16 @@
+# Daily run on the newest press articles (flux.py): lots of the saclay bucket -> one day dir per day on the site.
+# n_shards is unused (each day dir has its own shards); hub_repo unused (fused mode, disk only).
+name: flux_presse
+n_shards: 1
+source: {bucket: corto2corto/transfert-presse, prefix: lots}
+params:
+  flux: {chunk: 5000, min_days: 10, title: true, publish_repo: regicid/qcoref-flux,
+         exclude: [agence_api, ouest_france_fil, gala, voici, l_equipe, le_marin, voiles_et_voiliers, society],
+         stages: [parse_ner, quotes, qwen, assemble, quote_links, portrayal]}
+  parse_ner: {k: 10}
+  qwen: {single_process: true}
+  quotes: {compute_type: float16, split: chunks}
+  portrayal: {seeds: [0], exclude_possessive: true, revision: 678e23cc21ff9026f5a183ef7905ee5a0ac119d3,
+              surnames_file: data/surnames.json, score_all: true}
+layout:
+  portrayal: portrayal_all/shard_{k:05d}.parquet
