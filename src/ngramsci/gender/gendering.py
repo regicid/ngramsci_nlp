@@ -149,6 +149,57 @@ _INSTITUTIONAL_NOUNS = {
     'management',
 }
 
+# Heads of a mention that is an organisation or a group: no job title is read in it (« le groupe hôtelier », « la chaîne
+# sportive », « l'équipe de la présidente »). « préfet » is in the set above for the first names only: it is a person.
+_INSTITUTION_HEADS = (_INSTITUTIONAL_NOUNS - {'prefet', 'marine'}) | {
+    'union', 'institut', 'club', 'ecole', 'maison', 'banque', 'geant', 'personnel', 'marque', 'centre', 'source',
+    'classe', 'force', 'communaute', 'minorite', 'congregation', 'etat', 'firme', 'compagnie', 'startup', 'start',
+    'usine', 'magazine', 'site', 'plateforme', 'consortium', 'enseigne', 'laboratoire', 'troupe', 'microparti',
+}
+
+# Words of the jobs lexicon that name a company at least as often as a person (« le constructeur », « l'opérateur »): never
+# a cue, in either gender, so that the rule does not favour one.
+_COMPANY_NOUNS = {
+    'constructeur', 'constructrice', 'operateur', 'operatrice', 'fabricant', 'fabricante', 'editeur', 'editrice',
+    'distributeur', 'distributrice', 'assureur', 'assureuse', 'reassureur', 'equipementier', 'equipementiere',
+    'avionneur', 'avionneuse', 'transporteur', 'transporteuse', 'fournisseur', 'fournisseuse', 'diffuseur', 'diffuseuse',
+    'hebergeur', 'hebergeuse', 'armateur', 'armatrice', 'bailleur', 'bailleuse', 'annonceur', 'annonceuse', 'papetier',
+    'papetiere', 'gazier', 'gaziere', 'cimentier', 'cimentiere', 'semencier', 'semenciere', 'raffineur', 'raffineuse',
+    'exportateur', 'exportatrice', 'importateur', 'importatrice',
+}
+
+# Words that are a person as the head of the mention (« la sportive », « un religieux », « son associé ») and an adjective
+# after another noun (« association sportive », « chefs religieux », « force ouvrière », « société fondée en 1990 »).
+_HEAD_ONLY = {
+    'religieux', 'religieuse', 'sportif', 'sportive', 'associe', 'associee', 'policier', 'policiere', 'ouvrier', 'ouvriere',
+    'soignant', 'soignante', 'hospitalier', 'hospitaliere', 'hotelier', 'hoteliere', 'amateur', 'amatrice',
+    'organisateur', 'organisatrice', 'dirigeant', 'dirigeante', 'laitier', 'laitiere', 'boursier', 'boursiere',
+    'superieur', 'superieure', 'fonde', 'fondee', 'agree', 'agreee', 'forestier', 'forestiere', 'marchand', 'marchande',
+    'senior', 'major', 'pasteur', 'diplome', 'diplomee', 'jure', 'juree',
+}
+# Nouns of one person, mostly epicene: the adjective right after them tells the gender (« une cadre dirigeante », « un chef
+# religieux »). Singular only: « les chefs religieux » is a group. Not « personne », « membre » or « médecin », whose own
+# gender is not the person's.
+_HEAD_AFTER = {
+    'aide', 'garde', 'cadre', 'agent', 'agente', 'chef', 'cheffe', 'responsable', 'photographe', 'eleve',
+    'employe', 'employee', 'militant', 'militante', 'fonctionnaire', 'homme', 'femme', 'officier', 'officiere',
+    'commissaire', 'journaliste', 'artiste', 'cineaste', 'athlete', 'pilote', 'cycliste', 'juriste', 'economiste',
+    'scientifique', 'interprete', 'psychologue', 'architecte', 'adulte', 'collegue',
+    'leader', 'guide', 'dignitaire', 'syndicaliste', 'infirmier', 'infirmiere', 'praticien', 'praticienne',
+    'technicien', 'technicienne', 'etudiant', 'etudiante', 'salarie', 'salariee',
+}
+_ACCENT_NEEDED = {'retraite', 'diplome', 'jure', 'associe', 'fonde', 'agree'}   # « la retraite » is not « le retraité »
+_BEFORE_HEAD = {
+    'le', 'la', 'les', 'l', 'un', 'une', 'des', 'du', 'de', 'd', 'au', 'aux', 'ce', 'cet', 'cette', 'ces', 'son', 'sa',
+    'ses', 'mon', 'ma', 'mes', 'ton', 'ta', 'tes', 'leur', 'leurs', 'notre', 'nos', 'votre', 'vos', 'autre', 'autres',
+    'ancien', 'ancienne', 'anciens', 'anciennes', 'ex', 'jeune', 'jeunes', 'premier', 'premiere', 'deux', 'trois', 'quatre',
+    'cinq', 'nouveau', 'nouvel', 'nouvelle', 'futur', 'future', 'meme', 'meilleur', 'meilleure', 'grand', 'grande',
+    'petit', 'petite', 'celebre', 'seul', 'seule', 'certains', 'plusieurs', 'quelques', 'chaque', 'tout', 'tous',
+    'toutes', 'vieux', 'vieille', 'vice', 'principal', 'principale', 'simple', 'bon', 'bonne',
+}
+_PARENT_COMPANY = re.compile(r'\b(maison|societe|entreprise|compagnie|banque|structure|holding|eglise|cellule|langue)s?'
+                             r'[ -]meres?\b')
+
 # Tokens that match an INSEE firstname but are not people in this corpus and
 # should never anchor a gender. Normalised (lowercase, accent-free):
 #   france  — country
@@ -266,8 +317,8 @@ def _firstname_gender(source: str) -> Optional[str]:
 
 
 def _honorific_genders(source: str) -> set:
-    """Set of genders implied by honorifics ({} / {one} / {'Male','Female'})."""
-    s = _norm(source)
+    """Set of genders implied by honorifics ({} / {one} / {'Male','Female'}). « maison mère » is not a mother."""
+    s = _PARENT_COMPANY.sub(r'\1', _norm(source))
     found = set()
     if _HONORIFIC_M.search(s):
         found.add('Male')
@@ -281,20 +332,38 @@ def _honorific_gender(source: str) -> Optional[str]:
     return next(iter(g)) if len(g) == 1 else None
 
 
-def _job_gender(source: str) -> Optional[str]:
-    """Job-title cue from the lexicon, with epicene professions excluded."""
-    if _JOBS_DICT is None:
+def _job_value(source: str) -> Optional[float]:
+    """Lexicon score of the first job title of a mention, or None.
+
+    Epicene professions and company nouns are skipped; a mention headed by an institution has no job title; a word that is
+    also an adjective counts only as the head of the mention or of an apposition after a comma.
+    """
+    if _JOBS_DICT is None or not isinstance(source, str):
         return None
-    s = _norm(source)
-    tokens = [t for t in re.findall(r'\w+', s)
-              if t not in _AMBIGUOUS_PROFESSIONS]
-    for tok in tokens:
-        if tok in _JOBS_DICT:
+    raw = re.sub(r"\s+", " ", _UNK_RE.sub("", source.lower()))
+    for n, seg in enumerate(re.split(r'[,;(]', unicodedata.normalize('NFC', raw))):
+        words = re.findall(r'\w+', seg); toks = [_norm(w) for w in words]
+        head = next((i for i, x in enumerate(toks) if x not in _BEFORE_HEAD), len(toks))
+        if n == 0 and head < len(toks) and (toks[head] in _INSTITUTION_HEADS or toks[head].rstrip('s') in _INSTITUTION_HEADS):
+            return None
+        for i, tok in enumerate(toks):
+            if tok in _AMBIGUOUS_PROFESSIONS or tok in _COMPANY_NOUNS or tok not in _JOBS_DICT:
+                continue
+            if tok in _ACCENT_NEEDED and not words[i].endswith('\u00e9'):
+                continue
+            if tok in _HEAD_ONLY and i > head and not (i == head + 1 and toks[head] in _HEAD_AFTER):
+                continue
             try:
-                return _score_to_gender(float(_JOBS_DICT[tok]))
+                return float(_JOBS_DICT[tok])
             except (TypeError, ValueError):
                 continue
     return None
+
+
+def _job_gender(source: str) -> Optional[str]:
+    """Job-title cue from the lexicon, thresholded (see `_job_value`)."""
+    v = _job_value(source)
+    return None if v is None else _score_to_gender(v)
 
 
 def _pronoun_gender(text: str) -> Optional[str]:
@@ -359,7 +428,7 @@ def _firstname_score(text: str) -> Optional[float]:
 
 
 def _honorific_score(text: str) -> Optional[float]:
-    s = _norm(text)
+    s = _PARENT_COMPANY.sub(r'\1', _norm(text))
     m, f = bool(_HONORIFIC_M.search(s)), bool(_HONORIFIC_F.search(s))
     if m and not f:
         return 1.0
@@ -369,22 +438,12 @@ def _honorific_score(text: str) -> Optional[float]:
 
 
 def _job_score(text: str) -> Optional[float]:
-    """Continuous job score from the lexicon. Epicene professions excluded.
+    """Continuous job score from the lexicon (see `_job_value`).
 
     Jobs always contribute here (no longer gated behind firstname absence) —
     they are pooled co-equally with the other cues in `_mention_score`.
     """
-    if _JOBS_DICT is None:
-        return None
-    for tok in re.findall(r'\w+', _norm(text)):
-        if tok in _AMBIGUOUS_PROFESSIONS:
-            continue
-        if tok in _JOBS_DICT:
-            try:
-                return float(_JOBS_DICT[tok])
-            except (TypeError, ValueError):
-                continue
-    return None
+    return _job_value(text)
 
 
 def _mention_score(text: str) -> Optional[float]:
