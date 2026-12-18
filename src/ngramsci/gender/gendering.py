@@ -60,6 +60,7 @@ from typing import Optional
 
 import pandas as pd
 
+from .epicene_names import EPICENE_NAMES
 from .short_names import SHORT_NAMES
 
 # ──────────────────────────────────────────────
@@ -130,6 +131,7 @@ _AMBIGUOUS_PROFESSIONS = {
     'ecrivain', 'ecrivaine', 'juge', 'maire', 'medecin', 'magistrat',
     'magistrate', 'procureur', 'procureure', 'depute', 'deputee',
     'ingenieur', 'ingenieure', 'maitre', 'general', 'generale',
+    'mannequin', 'domestique',
     'secretaire',   # added: epicene in usage ("le/la secrétaire"), skewed in
                     # the lexicon — neutralised so it neither labels nor clashes
 }
@@ -155,6 +157,9 @@ _INSTITUTIONAL_NOUNS = {
 _INSTITUTION_HEADS = (_INSTITUTIONAL_NOUNS - {'prefet', 'marine'}) | {
     'union', 'institut', 'club', 'ecole', 'maison', 'banque', 'geant', 'personnel', 'marque', 'centre', 'source',
     'classe', 'force', 'communaute', 'minorite', 'congregation', 'etat', 'firme', 'compagnie', 'startup', 'start',
+    'comite', 'ligue', 'legion', 'regime', 'cabinet', 'galerie', 'librairie', 'bibliotheque', 'theatre', 'lycee', 'college',
+    'hopital', 'universite', 'hotel', 'famille', 'couple', 'orchestre', 'quatuor', 'ballet', 'cirque', 'cargo', 'navire',
+    'paquebot', 'chalutier', 'affaire', 'prix', 'rue', 'editions', 'etablissement', 'caisse', 'confederation',
     'usine', 'magazine', 'site', 'plateforme', 'consortium', 'enseigne', 'laboratoire', 'troupe', 'microparti',
 }
 
@@ -212,9 +217,14 @@ _BLOCKLIST_FIRSTNAMES = {'france', 'lula', 'sharon', 'isra','barbe','beria','sul
     # surnames, places and words that are also rare first names: « Émile Zola », « Manuel Santana », « parti de la liberté »
     'zola', 'santana', 'silva', 'barka', 'constantine', 'castille', 'santa', 'sanna', 'siam', 'liberte', 'rime', 'fauve'}
 
-# First names whose INSEE ratio (all years together) is wrong for a part of the corpus: no gender from them. « Camille » is
-# mostly a man before 1970 and a woman today; « Joan » is a man in Catalan and a woman in English.
-_EPICENE_FIRSTNAMES = {'camille', 'joan'}
+# Known people whose first name misleads.
+_WOMEN_NAMED = {('george', 'sand'), ('george', 'eliot'), ('jean', 'seberg'), ('jean', 'harlow'), ('jean', 'simmons'), ('jean', 'rhys')}
+# Masculine titles that beat the first name after them (« l'amiral Joy », « le colonel Laure », « le roi Carol »), unless the
+# determiner is feminine (« la capitaine Marie X »). In Le Monde, 91% of these mentions with a female first name are « il ».
+_RANKS = {'amiral', 'general', 'colonel', 'commandant', 'capitaine', 'lieutenant', 'sergent', 'marechal', 'adjudant', 'caporal',
+          'brigadier', 'major', 'roi', 'empereur', 'pape', 'duc', 'marquis', 'baron', 'vicomte', 'chanoine', 'emir', 'cheikh',
+          'maharajah', 'rabbin'}
+_FEMININE_DET = {'la', 'une', 'cette', 'ma', 'sa'}
 # « Ben Bella », « da Silva »: what follows is a surname.
 _SURNAME_PARTICLES = {'ben', 'da', 'di', 'della', 'van', 'von'}
 
@@ -282,10 +292,23 @@ def _marine_is_name(toks: list, i: int) -> bool:
     return prev not in _MARINE_DET or nxt in _MARINE_SURNAMES
 
 
+_ACRONYM = re.compile(r'(?<![\w.])(?:\w\.){2,}\w?(?!\w)')
+_ACRONYMS_M = {'mrp', 'mrg', 'mna', 'mln', 'mlf', 'mtld', 'mrap', 'mjc', 'mpla', 'mir', 'msi', 'mit'}
+
+
+def _join_acronym(m) -> str:
+    """« du M.R.P. » holds no « M. »; « M.S.A. Borisov », initials at the start and then a name, does."""
+    word = m.group(0).replace('.', '')
+    after = re.match(r"[\s-]+(?!(?:de|du|des|d|et|ou)\b)\w", m.string[m.end():], re.I)
+    if word[0] in 'mM' and not m.string[:m.start()].strip() and after and word.lower() not in _ACRONYMS_M:
+        return 'M. ' if word[0] == 'M' else 'm. '
+    return word
+
+
 def _tokens(source: str) -> list:
     """(normalised token, capitalised?) of the source. « , ; / & » become « et ». Capitalised is True everywhere when the
     source has no capital at all (the mentions of the published tables are in lower case)."""
-    raw = re.sub(r'[,;/&]', ' et ', unicodedata.normalize('NFC', _UNK_RE.sub('', source)))
+    raw = re.sub(r'[,;/&]', ' et ', _ACRONYM.sub(_join_acronym, unicodedata.normalize('NFC', _UNK_RE.sub('', source))))
     words = re.sub(r'[^\w\s]', ' ', raw).split()
     cased = any(w[0].isupper() for w in words)
     return [(_norm(w), w[0].isupper() or not cased) for w in words]
@@ -302,6 +325,8 @@ def _is_firstname(toks: list, i: int) -> bool:
     elif tok in _INSTITUTIONAL_NOUNS:
         return False
     if i and toks[i - 1][0] in _SURNAME_PARTICLES | {'l'}:              # « Ben Bella », « l'Aurore »
+        return False
+    if i and len(toks[i - 1][0]) == 1 and toks[i - 1][0] not in {'m', 'd', 'a'}:       # « J.-P. Faye », « R. Kelly »
         return False
     return tok in _NAMES_DICT or tok in SHORT_NAMES
 
@@ -357,11 +382,14 @@ def _strong_cues(source: str, names: bool = True) -> list:
     out = []
     for toks in _persons(_PARENT_COMPANY.sub(r'\1', source)):
         ratio = at = None
+        head = next((t for t, _ in toks if t not in _BEFORE_HEAD), '')
+        if head in _INSTITUTION_HEADS or head.rstrip('s') in _INSTITUTION_HEADS:
+            continue                                    # « la commission Warren », « la banque Morgan »
         if names and _NAMES_DICT is not None:
             at = next((i for i in range(len(toks)) if _is_firstname(toks, i)), None)
         if at is not None:
             t = toks[at][0]
-            ratio = 0.5 if t in _EPICENE_FIRSTNAMES else float(_NAMES_DICT.get(t, SHORT_NAMES.get(t)))
+            ratio = 0.5 if t in EPICENE_NAMES else float(_NAMES_DICT.get(t, SHORT_NAMES.get(t)))
         hon = [(i, 'Male' if t in _HONORIFIC_WORDS_M else 'Female') for i, (t, _) in enumerate(toks)
                if (t in _HONORIFIC_WORDS_M or t in _HONORIFIC_WORDS_F) and not (t == 'm' and _is_elided_m(source))]
         h = hon[0] if hon else None
@@ -371,6 +399,11 @@ def _strong_cues(source: str, names: bool = True) -> list:
                 ratio = None
             else:
                 h = None
+        if at is not None and (t, toks[at + 1][0] if at + 1 < len(toks) else '') in _WOMEN_NAMED:
+            ratio = 0.0
+        elif (g == 'Female' and not h and head in _RANKS and head != toks[at][0]
+              and not {x for x, _ in toks[:at]} & _FEMININE_DET):
+            ratio, h = None, (0, 'Male')
         out.append((ratio, h and h[1]))
     return out
 

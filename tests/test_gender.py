@@ -6,7 +6,7 @@ from ngramsci.gender import gendering as g
 
 @pytest.fixture(autouse=True)
 def names(monkeypatch):
-    monkeypatch.setattr(g, "_NAMES_DICT", {"marine": 0.0, "alice": 0.0, "jean": 0.99, "dominique": 0.5, "rachida": 0.0, "line": 0.0, "renaud": 1.0, "leon": 1.0, "robert": 1.0, "laure": 0.0, "bella": 0.0, "camille": 0.27, "olive": 0.0, "aurore": 0.0, "zola": 0.16, "emile": 1.0, "pierre": 1.0, "florence": 0.0, "peguy": 0.15,
+    monkeypatch.setattr(g, "_NAMES_DICT", {"marine": 0.0, "alice": 0.0, "jean": 0.99, "dominique": 0.5, "rachida": 0.0, "line": 0.0, "renaud": 1.0, "leon": 1.0, "robert": 1.0, "laure": 0.0, "bella": 0.0, "camille": 0.27, "olive": 0.0, "aurore": 0.0, "zola": 0.16, "emile": 1.0, "george": 1.0, "joy": 0.0, "warren": 1.0, "faye": 0.0, "carol": 0.0, "andrea": 0.0, "pierre": 1.0, "florence": 0.0, "peguy": 0.15,
                                               "marie": 0.01, "catherine": 0.0, "rene": 0.98, "wilfried": 1.0})
     monkeypatch.setattr(g, "_JOBS_DICT", {})
 
@@ -103,3 +103,20 @@ def test_mention_types():
     from ngramsci.gender.regender_book import character_mentions, mention_types
     c = {"mentions": {"proper": [{"n": "Alice", "c": 2}], "common": [{"n": "la chanteuse", "c": 1}], "pronoun": [{"n": "elle", "c": 3}]}}
     assert len(character_mentions(c)) == len(mention_types(c)) == 6 and mention_types(c)[:3] == [True, True, False]
+
+
+@pytest.mark.parametrize("text, expected", [
+    # « M.R.P. » holds no « M. »
+    ("du m.r.p.", None), ("M.R.P.", None), ("la fédération m.r.p. de la Seine", None), ("l'a.n.e.m.f.", None), ("la c.b.m.", None),
+    ("m. j. r. hanan", "Male"), ("m.s.a. borisov", "Male"), ("M.P.-H. Teitgen", "Male"), ("s.m. bao daï", None),
+    # organisations
+    ("la commission Warren", None), ("la banque Robert", None), ("l'équipe Alice", None), ("Robert, directeur de la banque", "Male"),
+    # an initial, then a surname
+    ("j.-p. faye", None), ("R. Faye", None), ("M. Faye", "Male"),
+    # ranks
+    ("l'amiral Joy", "Male"), ("le colonel Laure", "Male"), ("le roi Carol", "Male"), ("la capitaine Alice X", "Female"), ("le colonel Robert", "Male"),
+    ("le président Alice X", "Female"), ("Andrea X", None), ("George Sand", "Female"), ("George Orwell", "Male"),
+])
+def test_contradictions(text, expected):
+    found = g._firstname_genders(text) | g._honorific_genders(text)
+    assert (next(iter(found)) if len(found) == 1 else None) == expected
