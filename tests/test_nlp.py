@@ -2,8 +2,9 @@
 import re
 
 import pandas as pd
+import pytest
 
-from ngramsci.nlp.coref import coref_ids
+from ngramsci.nlp.coref import check_order, coref_ids, propp_order
 from ngramsci.nlp.segments import build, name_re
 from ngramsci.nlp.windows import build_windows, segments, window_input, windows
 from ngramsci.stages.quotes import to_quotes
@@ -48,6 +49,25 @@ def test_coref_ids_links_windows_and_names():
     assert bad == 0 and res[0] == res[1] and res[2] == res[3] and res[0] != res[2] and res[4] not in (res[0], res[2])
     res2, _ = coref_ids([0, 1], [], {}, {0: "Paul Martin", 1: "Paul Martin"}, {0: "PROP", 1: "PROP"}, None)
     assert res2[0] == res2[1]                                  # identical proper names merged
+
+
+def test_nested_mentions_keep_their_ids():
+    """« Elle ... son père »: « son » is her, « son père » is not, whatever the order propp returns the rows in."""
+    text = "Elle aime son père"
+    m = pd.DataFrame({"mid": [0, 1, 2], "start_token": [0, 2, 2], "end_token": [0, 2, 3], "cat": "PER",
+                      "text": ["Elle", "son", "son père"], "onset": [0, 10, 10], "offset": [4, 13, 18]})
+    inp, ids = window_input(text, 0, len(text), list(zip(m["mid"], m["onset"], m["offset"])))
+    assert inp == "{___ Elle} aime {___ {___ son} père}" and ids == [0, 2, 1]
+    propp = m.sort_values(["start_token", "end_token"], ascending=[True, False]).reset_index(drop=True)   # what propp does
+    with pytest.raises(ValueError):
+        check_order(m, propp)                                  # mid order: the old bug, now an error
+    s = propp_order(m)
+    check_order(s, propp)
+    mids = s["mid"].tolist()
+    cid, bad = coref_ids(mids, [{"w": 0, "input": inp, "mention_ids": ids}], {0: "out"}, dict(zip(mids, propp["text"])),
+                         dict.fromkeys(mids, "PRON"), lambda i, o: ["0", "1", "0"])          # {0 Elle} aime {1 {0 son} père}
+    who = dict(zip(propp["text"], [cid[x] for x in mids]))
+    assert bad == 0 and who["son"] == who["Elle"] != who["son père"]
 
 
 def test_to_quotes():

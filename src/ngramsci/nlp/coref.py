@@ -7,6 +7,20 @@ PER mentions never seen by a valid window are singletons."""
 from collections import Counter, defaultdict
 
 
+def propp_order(m):
+    """The mentions in the order propp's add_features_to_entities leaves them: by start, the longest first.
+    It re-sorts its input, while mids number the shortest first (« son », then « son père »): ids put back by position
+    on mentions in mid order were swapped between two mentions starting on the same token."""
+    return m.sort_values(["start_token", "end_token"], ascending=[True, False], kind="stable")
+
+
+def check_order(m, ents):
+    """Raise unless the rows of ents (propp's output) are the mentions m, in the same order."""
+    for c in ("start_token", "end_token"):
+        if len(m) != len(ents) or (m[c].astype(int).to_numpy() != ents[c].astype(int).to_numpy()).any():
+            raise ValueError("mentions re-ordered by propp: coreference ids would go to the wrong mentions")
+
+
 def coref_ids(per_mids, wins, outs, text_of, prop_of, extract):
     """per_mids: PER mention ids in text order. wins: window dicts {w, input, mention_ids}; outs: {w: qwen output};
     extract(input, output) -> local ids. Returns ({mid: cluster_id renumbered from 0}, n_bad_windows)."""

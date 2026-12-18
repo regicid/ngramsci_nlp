@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 
 import pandas as pd
 
-from ..nlp.coref import coref_ids
+from ..nlp.coref import check_order, coref_ids, propp_order
 from ..nlp.windows import CORE_COLS, COREF_CATS
 from ..stage import Output, Stage, register
 from ..textio import read_jsonl, read_text
@@ -50,7 +50,7 @@ def assemble_doc(doc_id, paper, m, tdf, wins, outs, fix_apos=False):
     if fix_apos:                                    # spaCy lemmatises curly-apostrophe elisions as themselves ("d’")
         lm = tdf["lemma"].astype(str)
         tdf["lemma"] = lm.where(~lm.str.endswith("’"), lm.str.lower().map(lambda x: ELISION.get(x, x)))
-    m = m.sort_values("mid")
+    m = propp_order(m)                              # ids are put back by position after add_features_to_entities
     ents = m[CORE_COLS].reset_index(drop=True)
     ents["confidence"] = pd.to_numeric(ents["confidence"], errors="coerce")
     if ents["end_token"].max() >= len(tdf):
@@ -60,6 +60,7 @@ def assemble_doc(doc_id, paper, m, tdf, wins, outs, fix_apos=False):
         if (tdf["byte_onset"].to_numpy()[ents["start_token"].astype(int).to_numpy()] != on).any():
             raise ValueError("token mismatch (mention offsets)")
     ents = add_features_to_entities(ents, tdf)
+    check_order(m, ents)
     mids = m["mid"].tolist()
     per_mids = [mid for mid, p in zip(mids, ents["cat"].isin(COREF_CATS).tolist()) if p]
     pos = {mid: i for i, mid in enumerate(mids)}
