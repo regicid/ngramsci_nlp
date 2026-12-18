@@ -32,10 +32,23 @@ def retry(f, what, tries=10):
 
 
 def fetch(a):
-    from huggingface_hub import snapshot_download
-    pats = ["mentions/*", "entities/*", "windows_k10/*", "qwen_k10/*", "quotes/*"]
-    retry(lambda: snapshot_download(f"regicid/qcoref-{a.corpus}-work", repo_type="dataset", allow_patterns=pats,
-                                    local_dir=os.path.join(a.root, "in", a.corpus), max_workers=4), "fetch")
+    """Download the inputs and check every file against the repo listing (snapshot_download returns a partial folder
+    without an error when the hub answers 429). Exits with an error when something is still missing."""
+    os.environ["HF_HUB_DISABLE_XET"] = "1"                       # one API call less per file (1000 per 5 min per account)
+    from concurrent.futures import ThreadPoolExecutor
+
+    from huggingface_hub import HfApi, hf_hub_download
+    repo, dst = f"regicid/qcoref-{a.corpus}-work", os.path.join(a.root, "in", a.corpus)
+    info = retry(lambda: HfApi().repo_info(repo, repo_type="dataset", files_metadata=True), "listing")
+    todo = {s.rfilename: s.size for s in info.siblings if s.rfilename.split("/")[0] in ("mentions", "entities", "windows_k10", "qwen_k10", "quotes")}
+    have = lambda f: os.path.exists(os.path.join(dst, f)) and os.path.getsize(os.path.join(dst, f)) == todo[f]
+    get = lambda f: have(f) or retry(lambda: hf_hub_download(repo, f, repo_type="dataset", revision=info.sha, local_dir=dst), f)
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(get, sorted(todo)))
+    miss = [f for f in todo if not have(f)]
+    print(f"FETCHED {a.corpus}: {len(todo) - len(miss)} / {len(todo)} files", flush=True)
+    if miss:
+        sys.exit(f"missing: {miss[:5]}")
 
 
 def control(inp, extract):
