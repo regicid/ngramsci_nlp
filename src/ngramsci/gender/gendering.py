@@ -13,7 +13,8 @@ validation signal:
                             * honorific (M./Mme/Monsieur/Madame/mère/sœur/…),
                             * job title (lexicon score, epicene titles excluded).
                           If the cues present all point one way, that gender is
-                          returned; if any two disagree (one Male, one Female),
+                          returned; an honorific beats the first name after it
+                          (« Mme Léon Brasseur »); if any two others disagree,
                           it ABSTAINS (Unknown). Only when the source carries no
                           cue at all does it fall back to the coref chain.
 
@@ -197,8 +198,8 @@ _BEFORE_HEAD = {
     'petit', 'petite', 'celebre', 'seul', 'seule', 'certains', 'plusieurs', 'quelques', 'chaque', 'tout', 'tous',
     'toutes', 'vieux', 'vieille', 'vice', 'principal', 'principale', 'simple', 'bon', 'bonne',
 }
-_PARENT_COMPANY = re.compile(r'\b(maison|societe|entreprise|compagnie|banque|structure|holding|eglise|cellule|langue)s?'
-                             r'[ -]meres?\b')
+_PARENT_COMPANY = re.compile(r'\b(maison|soci[ée]t[ée]|entreprise|compagnie|banque|structure|holding|[ée]glise|cellule|langue)s?'
+                             r'[ -]m[èe]res?\b', re.I)
 
 # Tokens that match an INSEE firstname but are not people in this corpus and
 # should never anchor a gender. Normalised (lowercase, accent-free):
@@ -207,7 +208,23 @@ _PARENT_COMPANY = re.compile(r'\b(maison|societe|entreprise|compagnie|banque|str
 #   sharon  — ambiguous / non-person usage
 #   isra    — fragment of "Israël"; the ë splits the raw token, leaving "Isra"
 #             which would otherwise resolve to a firstname
-_BLOCKLIST_FIRSTNAMES = {'france', 'lula', 'sharon', 'isra','barbe','beria','sultan','péguy'}
+_BLOCKLIST_FIRSTNAMES = {'france', 'lula', 'sharon', 'isra','barbe','beria','sultan','peguy',
+    # surnames, places and words that are also rare first names: « Émile Zola », « Manuel Santana », « parti de la liberté »
+    'zola', 'santana', 'silva', 'barka', 'constantine', 'castille', 'santa', 'sanna', 'siam', 'liberte', 'rime', 'fauve'}
+
+# First names whose INSEE ratio (all years together) is wrong for a part of the corpus: no gender from them. « Camille » is
+# mostly a man before 1970 and a woman today; « Joan » is a man in Catalan and a woman in English.
+_EPICENE_FIRSTNAMES = {'camille', 'joan'}
+# « Ben Bella », « da Silva »: what follows is a surname.
+_SURNAME_PARTICLES = {'ben', 'da', 'di', 'della', 'van', 'von'}
+
+# Nouns of one person that are not in the jobs lexicon, or only in one gender. A cue of the same weight as a job title.
+_PERSON_NOUNS = {
+    'femme': 0.0, 'fille': 0.0, 'fillette': 0.0, 'dame': 0.0, 'epouse': 0.0, 'veuve': 0.0, 'tante': 0.0, 'niece': 0.0,
+    'cousine': 0.0, 'homme': 1.0, 'fils': 1.0, 'garcon': 1.0, 'epoux': 1.0, 'mari': 1.0, 'veuf': 1.0, 'oncle': 1.0,
+    'neveu': 1.0, 'cousin': 1.0,
+}
+_PLURAL_DET = {'les', 'des', 'ses', 'mes', 'tes', 'ces', 'leurs', 'nos', 'vos', 'aux', 'deux', 'trois', 'quatre', 'plusieurs'}
 
 # French articles/particles that are never firstnames (skipped in name lookup).
 _SKIP_TOKENS = {
@@ -220,17 +237,14 @@ _SKIP_TOKENS = {
 # ──────────────────────────────────────────────
 # SIGNAL DETECTORS  (each returns 'Male' / 'Female' / None; None = abstain)
 # ──────────────────────────────────────────────
-# M./M (monsieur, either preprocessing) handled by `\bmm?\b\.?`. The bare-M
-# alternative is deliberate — we don't know whether the corpus keeps the dot.
-# `mme`/`mlle` are NOT caught by it (no word boundary after "mm"/"m" there).
-# Accent-free after _norm: père→pere, abbé→abbe. The œ ligature is NOT
-# decomposed by NFKD, so we match both 'sœur' and 'soeur' explicitly.
-_HONORIFIC_M = re.compile(
-    r"\bmm?\b(?!['\u2019])\.?|"
-    r'\b(?:monsieur|mgr|cardinal|prince|sir|lord|comte|pere|frere|abbe)\b',
-    re.I)
-_HONORIFIC_F = re.compile(
-    r'\b(?:mme|madame|mlle|princesse|lady|comtesse|mere|soeur|sœur)\b', re.I)
+# Honorifics are read as whole words (_HONORIFIC_WORDS_*). A bare « M » counts: the corpus may have lost the dot.
+_ELIDED_M = re.compile(r"(?<!\w)m['\u2019]", re.I)
+
+
+def _is_elided_m(source: str) -> bool:
+    """« m'a », « M'Bida »: not a « M. »."""
+    return bool(_ELIDED_M.search(source)) and not re.search(r"(?<!\w)mm?(?!['\u2019\w])", source, re.I)
+
 
 _PRONOUN_M = re.compile(r'\b(?:il|ils)\b', re.I)
 _PRONOUN_F = re.compile(r'\b(?:elle|elles)\b', re.I)
@@ -268,34 +282,105 @@ def _marine_is_name(toks: list, i: int) -> bool:
     return prev not in _MARINE_DET or nxt in _MARINE_SURNAMES
 
 
-def _firstname_ratios(source: str) -> list:
-    """INSEE sex ratios (1 = male) of the first names recognised in the source, in order: one per person.
+def _tokens(source: str) -> list:
+    """(normalised token, capitalised?) of the source. « , ; / & » become « et ». Capitalised is True everywhere when the
+    source has no capital at all (the mentions of the published tables are in lower case)."""
+    raw = re.sub(r'[,;/&]', ' et ', unicodedata.normalize('NFC', _UNK_RE.sub('', source)))
+    words = re.sub(r'[^\w\s]', ' ', raw).split()
+    cased = any(w[0].isupper() for w in words)
+    return [(_norm(w), w[0].isupper() or not cased) for w in words]
 
-    The first one found wins, the next are the surname or the second half of a compound (« Line Renaud », « Alice Guy »,
-    « Jean-Marie »). « et », « ou », a comma or a slash start another person (« Catherine et René »).
+
+def _is_firstname(toks: list, i: int) -> bool:
+    """Is token i a recognised first name, from its form and the words around it?"""
+    tok, capital = toks[i]
+    if not capital or tok in _SKIP_TOKENS or tok in _BLOCKLIST_FIRSTNAMES:
+        return False
+    if tok == 'marine':
+        if not _marine_is_name([t for t, _ in toks], i):
+            return False
+    elif tok in _INSTITUTIONAL_NOUNS:
+        return False
+    if i and toks[i - 1][0] in _SURNAME_PARTICLES | {'l'}:              # « Ben Bella », « l'Aurore »
+        return False
+    return tok in _NAMES_DICT or tok in SHORT_NAMES
+
+
+_HONORIFIC_WORDS_M = {'m', 'mm', 'monsieur', 'mgr', 'cardinal', 'prince', 'sir', 'lord', 'comte', 'pere', 'frere', 'abbe'}
+_HONORIFIC_WORDS_F = {'mme', 'madame', 'mlle', 'princesse', 'lady', 'comtesse', 'mere', 'soeur', 'sœur'}
+_OF = {'de', 'd', 'du', 'des'}
+
+
+def _complement_start(toks: list) -> int:
+    """Index where the complement naming ANOTHER person starts, or len(toks).
+
+    « la mère | de Robert », « l'amant en titre | de Mme Seguy », « la femme | du président »: what follows is not the
+    person of the mention. Kept whole: « Mme de Staël », « Marie de Hennezel » (the name comes first) and « le ministre
+    de l'intérieur Gérald Darmanin » (« de » is followed by a thing, so the name is an apposition).
     """
-    toks = re.sub(r'[^\w\s]', ' ', re.sub(r'[,;/&]', ' et ', _norm(source))).split()
-    out, found = [], False
-    for i, tok in enumerate(toks):
-        if tok in ('et', 'ou'):
-            found = False
-        if found or tok in _SKIP_TOKENS or tok in _BLOCKLIST_FIRSTNAMES:
-            continue
-        if tok == 'marine':
-            if not _marine_is_name(toks, i):
+    head = next((i for i, (t, _) in enumerate(toks) if t not in _BEFORE_HEAD), len(toks))
+    for i, (tok, _) in enumerate(toks):
+        if _NAMES_DICT is not None and _is_firstname(toks, i) or tok in ('m', 'mm', 'mme', 'mlle', 'monsieur', 'madame'):
+            return len(toks)
+        if i > head and tok in _OF:
+            j = next((j for j in range(i + 1, len(toks)) if toks[j][0] not in _BEFORE_HEAD), None)
+            if j is None:
                 continue
-        elif tok in _INSTITUTIONAL_NOUNS:
-            continue
-        score = _NAMES_DICT.get(tok)
-        if score is None:
-            score = SHORT_NAMES.get(tok)
-        if score is not None:
-            out.append(float(score))
-            found = True
+            t = toks[j][0]
+            if (t in _HONORIFIC_WORDS_M or t in _HONORIFIC_WORDS_F or t in _PERSON_NOUNS
+                    or t in _AMBIGUOUS_PROFESSIONS or _JOBS_DICT is not None and t in _JOBS_DICT
+                    or _NAMES_DICT is not None and _is_firstname(toks, j)):
+                return i
+    return len(toks)
+
+
+def _persons(source: str) -> list:
+    """The source cut at « et », « ou » and commas, each part without the complement that names someone else."""
+    parts, cur = [], []
+    for t in _tokens(source):
+        if t[0] in ('et', 'ou'):
+            parts.append(cur); cur = []
+        else:
+            cur.append(t)
+    return [p[:_complement_start(p)] for p in parts + [cur] if p]
+
+
+def _strong_cues(source: str, names: bool = True) -> list:
+    """Per person of the source: (first-name ratio or None, gender of the honorific or None).
+
+    When the two disagree, the one that comes first wins: « Mme Léon Brasseur » is a woman, « M. Laure » a man, and
+    « Florence Prince » a woman. Of two first names the first wins, the next is the surname or the second half of a
+    compound (« Line Renaud », « Jean-Marie »). names=False: the mention has no proper noun, look for honorifics only.
+    """
+    if not isinstance(source, str):
+        return []
+    out = []
+    for toks in _persons(_PARENT_COMPANY.sub(r'\1', source)):
+        ratio = at = None
+        if names and _NAMES_DICT is not None:
+            at = next((i for i in range(len(toks)) if _is_firstname(toks, i)), None)
+        if at is not None:
+            t = toks[at][0]
+            ratio = 0.5 if t in _EPICENE_FIRSTNAMES else float(_NAMES_DICT.get(t, SHORT_NAMES.get(t)))
+        hon = [(i, 'Male' if t in _HONORIFIC_WORDS_M else 'Female') for i, (t, _) in enumerate(toks)
+               if (t in _HONORIFIC_WORDS_M or t in _HONORIFIC_WORDS_F) and not (t == 'm' and _is_elided_m(source))]
+        h = hon[0] if hon else None
+        g = None if ratio is None else _score_to_gender(ratio)
+        if h and g and g != h[1]:
+            if h[0] < at:
+                ratio = None
+            else:
+                h = None
+        out.append((ratio, h and h[1]))
     return out
 
 
-def _firstname_genders(source: str) -> set:
+def _firstname_ratios(source: str, names: bool = True) -> list:
+    """INSEE sex ratios (1 = male) of the first names recognised in the source, in order: one per person."""
+    return [r for r, _ in _strong_cues(source, names) if r is not None]
+
+
+def _firstname_genders(source: str, names: bool = True) -> set:
     """Set of genders implied by recognised INSEE firstnames in the source.
 
     Returns a subset of {'Male', 'Female'}. Empty if no firstname recognised,
@@ -305,7 +390,7 @@ def _firstname_genders(source: str) -> set:
     """
     if _NAMES_DICT is None:
         return set()
-    found = {_score_to_gender(r) for r in _firstname_ratios(source)}
+    found = {_score_to_gender(r) for r in _firstname_ratios(source, names)}
     found.discard(None)
     return found
 
@@ -318,13 +403,7 @@ def _firstname_gender(source: str) -> Optional[str]:
 
 def _honorific_genders(source: str) -> set:
     """Set of genders implied by honorifics ({} / {one} / {'Male','Female'}). « maison mère » is not a mother."""
-    s = _PARENT_COMPANY.sub(r'\1', _norm(source))
-    found = set()
-    if _HONORIFIC_M.search(s):
-        found.add('Male')
-    if _HONORIFIC_F.search(s):
-        found.add('Female')
-    return found
+    return {h for _, h in _strong_cues(source) if h}
 
 
 def _honorific_gender(source: str) -> Optional[str]:
@@ -342,10 +421,16 @@ def _job_value(source: str) -> Optional[float]:
         return None
     raw = re.sub(r"\s+", " ", _UNK_RE.sub("", source.lower()))
     for n, seg in enumerate(re.split(r'[,;(]', unicodedata.normalize('NFC', raw))):
-        words = re.findall(r'\w+', seg); toks = [_norm(w) for w in words]
+        words = re.findall(r'\w+', seg)
+        words = words[:_complement_start([(_norm(w), True) for w in words])]          # « la femme du président »
+        toks = [_norm(w) for w in words]
         head = next((i for i, x in enumerate(toks) if x not in _BEFORE_HEAD), len(toks))
         if n == 0 and head < len(toks) and (toks[head] in _INSTITUTION_HEADS or toks[head].rstrip('s') in _INSTITUTION_HEADS):
             return None
+        of = next((i for i, x in enumerate(toks) if i > head and x in _OF), len(toks))
+        noun = next((x for x in toks[:of] if x in _PERSON_NOUNS), None)                # « une fort jolie femme »
+        if noun and not set(toks[:head]) & _PLURAL_DET:
+            return _PERSON_NOUNS[noun]
         for i, tok in enumerate(toks):
             if tok in _AMBIGUOUS_PROFESSIONS or tok in _COMPANY_NOUNS or tok not in _JOBS_DICT:
                 continue
@@ -415,7 +500,7 @@ def _pronoun_det_gender(source: str) -> Optional[str]:
 # pronoun / firstname / honorific (signals about the individual), never on a job
 # title (a population base rate). So a job-only source can read firm=Female with
 # a score equal to that occupation's raw ratio (e.g. 0.05), not a hard 0.0.
-def _firstname_score(text: str) -> Optional[float]:
+def _firstname_score(text: str, names: bool = True) -> Optional[float]:
     """Mean INSEE sex ratio over recognised firstnames (raw, continuous).
 
     Uses the raw ratio rather than a thresholded label, so 'Dominique'≈0.5
@@ -423,18 +508,13 @@ def _firstname_score(text: str) -> Optional[float]:
     """
     if _NAMES_DICT is None:
         return None
-    vals = _firstname_ratios(text)
+    vals = _firstname_ratios(text, names)
     return sum(vals) / len(vals) if vals else None
 
 
 def _honorific_score(text: str) -> Optional[float]:
-    s = _PARENT_COMPANY.sub(r'\1', _norm(text))
-    m, f = bool(_HONORIFIC_M.search(s)), bool(_HONORIFIC_F.search(s))
-    if m and not f:
-        return 1.0
-    if f and not m:
-        return 0.0
-    return None  # both or neither → no signal
+    g = _honorific_gender(text)
+    return None if g is None else float(g == 'Male')
 
 
 def _job_score(text: str) -> Optional[float]:
@@ -446,7 +526,7 @@ def _job_score(text: str) -> Optional[float]:
     return _job_value(text)
 
 
-def _mention_score(text: str) -> Optional[float]:
+def _mention_score(text: str, names: bool = True) -> Optional[float]:
     """Continuous P(male) for ONE mention, or None if no signal.
 
     An explicit pronoun is a HARD pin: 'elle' returns 0.0 and 'il' returns 1.0
@@ -461,7 +541,7 @@ def _mention_score(text: str) -> Optional[float]:
         return 1.0
     if p == 'Female':
         return 0.0
-    subs = [v for v in (_firstname_score(text),
+    subs = [v for v in (_firstname_score(text, names),
                         _honorific_score(text),
                         _job_score(text)) if v is not None]
     return sum(subs) / len(subs) if subs else None
@@ -650,7 +730,10 @@ def genderize(source: str, chain_gender: Optional[str] = None,
             'gender_score': round(score, 4) if score is not None else None}
 
 
-def genderize_chain(mentions) -> dict:
+_COORDINATED = re.compile(r'\s(?:et|ou|&)\s', re.I)
+
+
+def genderize_chain(mentions, proper=None) -> dict:
     """Gender one coreference chain from a flat list of its mention strings.
 
     This is the shared primitive behind both use cases:
@@ -661,6 +744,9 @@ def genderize_chain(mentions) -> dict:
     Detectors are type-agnostic, so the list can be unsorted: a name only
     trips the firstname detector, an honorific only the honorific detector, a
     pronoun only the pronoun vote.
+
+    proper: one bool per mention, False where the mention has no proper noun (propp's « common »): no first name is
+    read there (« les producteurs d'huile d'olive », « les ingénieurs thaïs »). Default: all True.
 
     Firm philosophy: a single gender across firstnames + honorifics; if those
     are silent, a job-title majority vote. Conflicting firstnames/honorifics →
@@ -673,11 +759,17 @@ def genderize_chain(mentions) -> dict:
       conflict   : firstnames + honorifics together imply BOTH genders — the
                    flag for chains that probably conflated several people.
     """
-    texts = [m for m in (mentions or []) if isinstance(m, str)]
+    mentions = list(mentions or [])
+    pairs = [(m, p) for m, p in zip(mentions, proper if proper is not None else [True] * len(mentions)) if isinstance(m, str)]
+    # « Bardot et Bob Zaguri » says nothing of a chain that also has « Brigitte Bardot »
+    single = [(m, p) for m, p in pairs if not _COORDINATED.search(m)]
+    if len(single) < len(pairs) and any(_firstname_genders(m, p) or _honorific_genders(m) for m, p in single):
+        pairs = single
+    texts = [m for m, _ in pairs]
 
     fn, hon = set(), set()
-    for m in texts:
-        fn |= _firstname_genders(m)
+    for m, p in pairs:
+        fn |= _firstname_genders(m, p)
         hon |= _honorific_genders(m)
     strong = fn | hon
     conflict = ('Male' in strong) and ('Female' in strong)
@@ -725,7 +817,7 @@ def genderize_chain(mentions) -> dict:
     # Continuous score: mean per-mention P(male). Linear, so it conserves
     # aggregate gender mass under coref re-partitioning (no argmax flip).
     # `n_gendered` / `coverage` tell you how much evidence backs the score.
-    mscores = [s for s in (_mention_score(m) for m in texts) if s is not None]
+    mscores = [s for s in (_mention_score(m, p) for m, p in pairs) if s is not None]
     n_gendered = len(mscores)
     score = round(sum(mscores) / n_gendered, 4) if n_gendered else None
     coverage = round(n_gendered / len(texts), 4) if texts else 0.0

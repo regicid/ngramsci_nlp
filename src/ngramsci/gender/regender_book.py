@@ -46,9 +46,16 @@ def character_mentions(character: dict) -> list:
     return out
 
 
+def mention_types(character: dict) -> list:
+    """Same length and order as character_mentions: is the mention a proper noun for propp?"""
+    mentions = character.get('mentions', {}) or {}
+    return [key == 'proper' for key in ('proper', 'common', 'pronoun') for item in mentions.get(key, []) or []
+            if isinstance(item.get('n'), str) for _ in range(max(1, int(item.get('c', 1))))]
+
+
 def regender_character(character: dict) -> dict:
     """Return a new gender block from the character's mentions."""
-    res = gendering.genderize_chain(character_mentions(character))
+    res = gendering.genderize_chain(character_mentions(character), mention_types(character))
     return {
         'firm':      res['gender_firm'],
         'inclusive': res['gender_inclusive'],

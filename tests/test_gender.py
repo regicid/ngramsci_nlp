@@ -6,7 +6,7 @@ from ngramsci.gender import gendering as g
 
 @pytest.fixture(autouse=True)
 def names(monkeypatch):
-    monkeypatch.setattr(g, "_NAMES_DICT", {"marine": 0.0, "alice": 0.0, "jean": 0.99, "dominique": 0.5, "rachida": 0.0, "line": 0.0, "renaud": 1.0,
+    monkeypatch.setattr(g, "_NAMES_DICT", {"marine": 0.0, "alice": 0.0, "jean": 0.99, "dominique": 0.5, "rachida": 0.0, "line": 0.0, "renaud": 1.0, "leon": 1.0, "robert": 1.0, "laure": 0.0, "bella": 0.0, "camille": 0.27, "olive": 0.0, "aurore": 0.0, "zola": 0.16, "emile": 1.0, "pierre": 1.0, "florence": 0.0, "peguy": 0.15,
                                               "marie": 0.01, "catherine": 0.0, "rene": 0.98, "wilfried": 1.0})
     monkeypatch.setattr(g, "_JOBS_DICT", {})
 
@@ -65,3 +65,41 @@ def test_parent_company(jobs):
         assert g._honorific_gender(t) is None and g._mention_score(t) is None
     assert g._honorific_gender("sa mère") == "Female" and g._honorific_gender("la mère de la société") == "Female"
     assert g.genderize_chain(["Mazda", "autre constructeur nippon"])["gender_firm"] == "Unknown"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Mme Léon Brasseur", "Female"), ("mme veuve pierre", "Female"), ("M. Laure", "Male"), ("m. camille laurens", "Male"),
+    ("Mlle Camille X", "Female"), ("le père Marie-Dominique", "Male"), ("Florence Prince", "Female"), ("M. et Mme Léon X", None),
+    ("M'Bida", None), ("M. Ben Bella", "Male"), ("Ben Bella", None), ("Camille Mauclair", None), ("Émile Zola", "Male"), ("Zola", None), ("Péguy", None),
+    # the complement names someone else
+    ("la mère de Robert", "Female"), ("l'amoureux transi de Marie", None), ("l'amant en titre de Mme Seguy", None),
+    ("les lecteurs de Mme Marguerite Duras", None), ("Marie de Hennezel", "Female"), ("Mme de Staël", "Female"),
+    ("le ministre de l'intérieur Robert X", "Male"), ("Robert, frère de Marie", "Male"),
+    # capitals, when the source has some
+    ("Des producteurs d'olive", None), ("Aurore Dupont", "Female"), ("l'Aurore", None),
+])
+def test_strong(text, expected):
+    found = g._firstname_genders(text) | g._honorific_genders(text)
+    assert (next(iter(found)) if len(found) == 1 else None) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("une vieille femme", "Female"), ("une fort jolie femme", "Female"), ("sa petite fille", "Female"), ("un homme d'affaires", "Male"),
+    ("la femme du président", "Female"), ("le mari de la présidente", "Male"), ("son fils", "Male"), ("ses fils", None),
+    ("les femmes", None), ("le magazine de la femme", None), ("le président", "Male"),
+])
+def test_person_noun(jobs, text, expected):
+    assert g._job_gender(text) == expected
+
+
+def test_chain_mentions():
+    assert g.genderize_chain(["les producteurs d'huile d'olive"], [False])["gender_firm"] == "Unknown"
+    assert g.genderize_chain(["alice guy", "guy et jean", "elle"])["gender_firm"] == "Female"
+    assert g.genderize_chain(["catherine et rené"])["gender_firm"] == "Unknown"
+    assert g.genderize("Mme Léon Brasseur")["gender_firm"] == "Female" and g.genderize("Mme Léon Brasseur")["gender_score"] == 0.0
+
+
+def test_mention_types():
+    from ngramsci.gender.regender_book import character_mentions, mention_types
+    c = {"mentions": {"proper": [{"n": "Alice", "c": 2}], "common": [{"n": "la chanteuse", "c": 1}], "pronoun": [{"n": "elle", "c": 3}]}}
+    assert len(character_mentions(c)) == len(mention_types(c)) == 6 and mention_types(c)[:3] == [True, True, False]
