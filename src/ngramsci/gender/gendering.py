@@ -131,7 +131,7 @@ _AMBIGUOUS_PROFESSIONS = {
     'ecrivain', 'ecrivaine', 'juge', 'maire', 'medecin', 'magistrat',
     'magistrate', 'procureur', 'procureure', 'depute', 'deputee',
     'ingenieur', 'ingenieure', 'maitre', 'general', 'generale',
-    'mannequin', 'domestique',
+    'mannequin', 'domestique', 'substitut', 'substitute', 'proviseur', 'proviseure',
     'secretaire',   # added: epicene in usage ("le/la secrétaire"), skewed in
                     # the lexicon — neutralised so it neither labels nor clashes
 }
@@ -219,11 +219,12 @@ _BLOCKLIST_FIRSTNAMES = {'france', 'lula', 'sharon', 'isra','barbe','beria','sul
 
 # Known people whose first name misleads.
 _WOMEN_NAMED = {('george', 'sand'), ('george', 'eliot'), ('jean', 'seberg'), ('jean', 'harlow'), ('jean', 'simmons'), ('jean', 'rhys')}
-# Masculine titles that beat the first name after them (« l'amiral Joy », « le colonel Laure », « le roi Carol »), unless the
-# determiner is feminine (« la capitaine Marie X »). In Le Monde, 91% of these mentions with a female first name are « il ».
+# Masculine titles before a female first name, without a feminine determiner. The old feminine (reine, duchesse...) exists for
+# the first set: the title wins (« le roi Carol »). Ranks were feminised recently, « le sergent Angela Garcia » may be a woman
+# and « l'amiral Joy » is a man: no gender.
+_NOBLE = {'roi', 'empereur', 'pape', 'duc', 'marquis', 'baron', 'vicomte', 'chanoine', 'emir', 'cheikh', 'maharajah'}
 _RANKS = {'amiral', 'general', 'colonel', 'commandant', 'capitaine', 'lieutenant', 'sergent', 'marechal', 'adjudant', 'caporal',
-          'brigadier', 'major', 'roi', 'empereur', 'pape', 'duc', 'marquis', 'baron', 'vicomte', 'chanoine', 'emir', 'cheikh',
-          'maharajah', 'rabbin'}
+          'brigadier', 'major', 'rabbin'}
 _FEMININE_DET = {'la', 'une', 'cette', 'ma', 'sa'}
 # « Ben Bella », « da Silva »: what follows is a surname.
 _SURNAME_PARTICLES = {'ben', 'da', 'di', 'della', 'van', 'von'}
@@ -401,9 +402,9 @@ def _strong_cues(source: str, names: bool = True) -> list:
                 h = None
         if at is not None and (t, toks[at + 1][0] if at + 1 < len(toks) else '') in _WOMEN_NAMED:
             ratio = 0.0
-        elif (g == 'Female' and not h and head in _RANKS and head != toks[at][0]
+        elif (g == 'Female' and not h and head in _NOBLE | _RANKS and head != toks[at][0]
               and not {x for x, _ in toks[:at]} & _FEMININE_DET):
-            ratio, h = None, (0, 'Male')
+            ratio, h = (None if head in _NOBLE else ratio), (0, 'Male')          # both cues: conflict
         out.append((ratio, h and h[1]))
     return out
 
