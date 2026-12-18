@@ -59,6 +59,8 @@ from typing import Optional
 
 import pandas as pd
 
+from .short_names import SHORT_NAMES
+
 # ──────────────────────────────────────────────
 # RESOURCES (populated by init_resources)
 # ──────────────────────────────────────────────
@@ -195,6 +197,53 @@ def _score_to_gender(score: float) -> Optional[str]:
     return None
 
 
+# « marine » is the first name unless it reads as the navy or the colour: after a determiner (« la marine », « un ancien
+# marine »), except before the surname (« une Marine Le Pen »), or in a set phrase (« bleu marine », « officier de marine »).
+_MARINE_DET = {'la', 'une', 'cette', 'notre', 'sa', 'leur', 'le', 'un', 'du', 'les', 'des', 'ancien', 'anciens'}
+_MARINE_SURNAMES = {'le', 'tondelier'}
+_MARINE_BEFORE = {'bleu', 'bleus', 'vert', 'sous', 'commando', 'commandos', 'exploration', 'militaire', 'aeronautique'}
+_MARINE_DE = {'officier', 'officiers', 'infanterie', 'charpentier', 'charpentiers', 'peintre', 'peintres',
+              'fusilier', 'fusiliers'}
+_MARINE_AFTER = {'nationale', 'marchande', 'militaire', 'royale', 'harvest', 'francaise', 'americaine'}
+
+
+def _marine_is_name(toks: list, i: int) -> bool:
+    prev = toks[i - 1] if i else ''
+    nxt = toks[i + 1] if i + 1 < len(toks) else ''
+    if nxt in _MARINE_AFTER or prev in _MARINE_BEFORE:
+        return False
+    if prev == 'de' and i > 1 and toks[i - 2] in _MARINE_DE:
+        return False
+    return prev not in _MARINE_DET or nxt in _MARINE_SURNAMES
+
+
+def _firstname_ratios(source: str) -> list:
+    """INSEE sex ratios (1 = male) of the first names recognised in the source, in order: one per person.
+
+    The first one found wins, the next are the surname or the second half of a compound (« Line Renaud », « Alice Guy »,
+    « Jean-Marie »). « et », « ou », a comma or a slash start another person (« Catherine et René »).
+    """
+    toks = re.sub(r'[^\w\s]', ' ', re.sub(r'[,;/&]', ' et ', _norm(source))).split()
+    out, found = [], False
+    for i, tok in enumerate(toks):
+        if tok in ('et', 'ou'):
+            found = False
+        if found or tok in _SKIP_TOKENS or tok in _BLOCKLIST_FIRSTNAMES:
+            continue
+        if tok == 'marine':
+            if not _marine_is_name(toks, i):
+                continue
+        elif tok in _INSTITUTIONAL_NOUNS:
+            continue
+        score = _NAMES_DICT.get(tok)
+        if score is None:
+            score = SHORT_NAMES.get(tok)
+        if score is not None:
+            out.append(float(score))
+            found = True
+    return out
+
+
 def _firstname_genders(source: str) -> set:
     """Set of genders implied by recognised INSEE firstnames in the source.
 
@@ -205,25 +254,8 @@ def _firstname_genders(source: str) -> set:
     """
     if _NAMES_DICT is None:
         return set()
-    s = _norm(source)
-    s = re.sub(r'[^\w\s]', ' ', s)
-    found = set()
-    for tok in s.split():
-        if tok in _SKIP_TOKENS:
-            continue
-        if tok in _BLOCKLIST_FIRSTNAMES:
-            continue
-        # A lowercase institutional homograph ('marine') is the institution;
-        # capitalisation is lost after _norm, so we err toward NOT reading
-        # 'marine'/'france' as a name by skipping institutional tokens.
-        if tok in _INSTITUTIONAL_NOUNS:
-            continue
-        score = _NAMES_DICT.get(tok)
-        if score is None:
-            continue
-        g = _score_to_gender(score)
-        if g:
-            found.add(g)
+    found = {_score_to_gender(r) for r in _firstname_ratios(source)}
+    found.discard(None)
     return found
 
 
@@ -322,15 +354,7 @@ def _firstname_score(text: str) -> Optional[float]:
     """
     if _NAMES_DICT is None:
         return None
-    s = re.sub(r'[^\w\s]', ' ', _norm(text))
-    vals = []
-    for tok in s.split():
-        if (tok in _SKIP_TOKENS or tok in _BLOCKLIST_FIRSTNAMES
-                or tok in _INSTITUTIONAL_NOUNS):
-            continue
-        v = _NAMES_DICT.get(tok)
-        if v is not None:
-            vals.append(float(v))
+    vals = _firstname_ratios(text)
     return sum(vals) / len(vals) if vals else None
 
 
