@@ -76,6 +76,25 @@ def strip_title(t: str) -> tuple[str, str | None]:
     return " ".join(w), title
 
 
+# « le général Leclerc », « le pape François », « le rappeur Médine »: the role tells who it is where the name alone does not
+# (data/titled_aliases.json). Not ROLE_RE: the scorer's inputs depend on that one (strip_title in the target pattern).
+_TITLED_RE = re.compile(r"^(?:(?:le|la|les|du|des|au|aux|l')\s*)?(?:(?:ancien(?:ne)?|ex|future?|feu|nouveau|nouvelle)[\s-]+)?"
+                        rf"({_ROLES}|pr|rappeu(?:r|se)|chanteu(?:r|se))\.?\s+(?=(?-i:(?:de\s+)?[A-ZÀ-Ý]))(.+)$", re.I)
+
+
+# « avenue du Général Leclerc », « lycée du Maréchal Foch »: a place, not a mention of the person
+_PLACE_RE = re.compile(r"\b(?:rues?|avenues?|av|boulevards?|bd|bld|places?|quais?|squares?|cours|all[ée]es?|impasse|esplanade|"
+                       r"faubourg|rond-point|carrefour|route|chemin|pont|stade|gymnase|lyc[ée]e|coll[èe]ge|[ée]cole|h[ôo]pital|"
+                       r"clinique|caserne|camp|quartier|r[ée]sidence|parking|m[ée]tro|station)\.?[\s-]*(?:(?:du|de la|de l'|de|des)\s+)?$", re.I)
+
+
+def titled_key(t: str) -> tuple[str, str] | None:
+    """« du général Leclerc » -> (« general », « leclerc »), None without a role before the name."""
+    from ..explorer import name_key
+    m = _TITLED_RE.match(norm_apos(t).strip())
+    return (name_key(m[1]).replace("generai", "general"), name_key(m[2])) if m else None
+
+
 def full_name(surfaces, compounds=frozenset()):
     """The chain's most frequent « First Last » mention, titles removed. A compound family name (« Giscard d'Estaing »,
     « Mendès France »: Surnames.compounds) is not « First Last »."""
@@ -186,10 +205,33 @@ def _chains(text, ents, compounds, min_mentions=1, with_org=False):
     return named, bare
 
 
+def _titled(text, ents, titled, named, bare, min_mentions=1):
+    """[(chain, name, spans, "title")], {family or single name: names}: the chains `titled` names. The chain's own name, if it has one, must be the name
+    after the role (« Leclerc », « Mac Arthur »): « le général Leclerc » in a chain of « Michel-Édouard Leclerc » is left."""
+    from ..explorer import name_key
+    own = {x[0]: name_key(x[1]) for x in (*named, *bare)}; out, near = [], collections.defaultdict(set)
+    per = ents[(ents["cat"] == "PER") & ents["COREF"].notna() & ents["prop"].eq("PROP")]
+    hits = collections.defaultdict(set)
+    for ch, a, b in zip(per["COREF"], per["onset"], per["offset"]):
+        k = titled_key(text[int(a):int(b)])
+        if k and not _PLACE_RE.search(norm_apos(text[max(0, int(a) - 25):int(a)])) and (name := titled.get(" ".join(k))):
+            hits[int(ch)].add((name, k[1]))
+    for ch, h in hits.items():
+        if len({n for n, _ in h}) == 1 and (ch not in own or own[ch] in {k for _, k in h}):
+            g = ents[(ents["cat"] == "PER") & ents["COREF"].eq(ch)]
+            if len(g) >= min_mentions:
+                out.append((ch, next(iter(h))[0], [(int(a), int(b)) for a, b in zip(g["onset"], g["offset"])], "title"))
+                for _, k in h:
+                    near[k].add(next(iter(h))[0])
+    return out, near
+
+
 def people(text, ents, min_mentions=1, surnames=None, year=None, only_surname=False, with_source=False):
     """[(chain id, full name, [(onset, offset)])] for the PER chains of one article.
     A chain with no « First Last » mention but a bare name (« Mélenchon », « M. Mélenchon », « Mme Veil », « Giscard
     d'Estaing », « Lula ») is named, in this order, by:
+      title        the role before the name (data/titled_aliases.json, « le général Leclerc »), if every such mention of the
+                   chain is the same person and the chain has no other name;
       article      the article's one full name holding that word: its family name (« Jean-Luc Mélenchon »), or a later word
                    that is not a first name (« Lula » -> « Luiz Inácio Lula da Silva »; never « Luis » -> « José Luis
                    Rodríguez Zapatero »). A word also used as a first name (« Philippe ») takes « Édouard Philippe » only
@@ -201,16 +243,18 @@ def people(text, ents, min_mentions=1, surnames=None, year=None, only_surname=Fa
     Titles are never part of a name (« Mme Simone Veil » -> Simone Veil); full names are mapped through the aliases
     (« Lula da Silva » -> « Luiz Inácio Lula da Silva »).
     only_surname: return only the chains named from a bare name (to score them on top of an earlier run).
-    with_source: 4-tuples, + where the name comes from: "chain" (the chain's own « First Last »), "article", "alias",
+    with_source: 4-tuples, + where the name comes from: "chain" (the chain's own « First Last »), "title", "article", "alias",
     "family_name"."""
     from ..explorer import name_key
     compounds = getattr(surnames, "compounds", frozenset())
     canon = surnames.canon if surnames is not None else (lambda n: n)
     named, bare = _chains(text, ents, compounds, min_mentions, with_org=True)
-    named = [(ch, canon(n), sp, "chain") for ch, n, sp in named]
+    found, near = _titled(text, ents, surnames.titled, named, bare, min_mentions) if getattr(surnames, "titled", None) else ([], {})
+    done = {ch for ch, *_ in found}
+    named = [(ch, canon(n), sp, "chain") for ch, n, sp in named if ch not in done]
+    bare = [x for x in bare if x[0] not in done]
     firsts = {name_key(n.split()[0]) for _, n, _, _ in named}             # first names of this article's people
     common_first = getattr(surnames, "firstnames", frozenset()) | firsts
-    found = []
     for ch, sn, spans, fem, titled, org in bare:
         k = name_key(sn)
         fam = {n for _, n, _, _ in named if name_key(surname_of(n)) == k}
@@ -229,6 +273,8 @@ def people(text, ents, min_mentions=1, surnames=None, year=None, only_surname=Fa
             found.append((ch, here.pop(), spans, "article"))
         elif here:
             continue
+        elif not fem and len(near.get(k, ())) == 1:                       # « le chanteur Renaud », then « Renaud »
+            found.append((ch, next(iter(near[k])), spans, "article"))
         elif not fem and surnames is not None and k in surnames.aliases:
             found.append((ch, surnames.aliases[k], spans, "alias"))
         elif not fem and not org and surnames is not None and (name := surnames.get(k, year)):
@@ -273,6 +319,19 @@ def load_aliases(path) -> dict:
     return out
 
 
+def load_titled(path) -> dict:
+    """data/titled_aliases.json {name: [« général Leclerc », …]} -> {« general leclerc »: name}."""
+    import json
+    out = {}
+    for name, forms in json.load(open(path, encoding="utf-8")).items():
+        for f in forms:
+            k = titled_key(f)
+            if k is None or out.get(" ".join(k), name) != name:
+                raise ValueError(f"{path}: {f!r} has no known role, or two names")
+            out[" ".join(k)] = name
+    return out
+
+
 class Surnames:
     """Bare name -> the one person it stands for in a given year: the full name holding >= `share` of the articles
     naming someone « ... <word> ... » with that word after the first name (its family name or a later word: « Lula » in
@@ -283,11 +342,12 @@ class Surnames:
     name. `firstnames`: words used as a first name in >= `min_n` articles (people() never takes them as a later word).
     `aliases` {name key: canonical name}: one person's spellings (« Lula da Silva », « Luiz Inácio Lula »), applied to the
     counts and to every name people() gives. Built from counts {(year, name, kind): n articles}."""
-    def __init__(self, table: dict, compounds=(), firstnames=(), aliases=None):
+    def __init__(self, table: dict, compounds=(), firstnames=(), aliases=None, titled=None):
         self.t = table                                   # {key: {year: name}}
         self.compounds = frozenset(compounds)            # keys of compound family names (« giscard d estaing »)
         self.firstnames = frozenset(firstnames)
         self.aliases = dict(aliases or {})
+        self.titled = dict(titled or {})                 # {« general leclerc »: name}
 
     def get(self, key, year):
         return self.t.get(key, {}).get(int(year)) if year else None
@@ -389,15 +449,16 @@ class Surnames:
                   open(path, "w"), ensure_ascii=False)
 
     @classmethod
-    def from_json(cls, path, aliases="aliases.json"):
-        """`aliases`: the alias file, relative to the table's folder (data/aliases.json), read if it exists."""
+    def from_json(cls, path, aliases="aliases.json", titled="titled_aliases.json"):
+        """`aliases`, `titled`: the alias files, relative to the table's folder (data/), read if they exist."""
         import json
         d = json.load(open(path))
         if "table" not in d:                                   # 2026-11-22 format: the table alone
             d = {"table": d, "compounds": []}
-        a = os.path.join(os.path.dirname(os.path.abspath(path)), aliases) if aliases else None
+        a, ti = (os.path.join(os.path.dirname(os.path.abspath(path)), f) if f else None for f in (aliases, titled))
         return cls({k: {int(y): norm_apos(n) for y, n in v.items()} for k, v in d["table"].items()}, d["compounds"],
-                   d.get("firstnames", ()), load_aliases(a) if a and os.path.exists(a) else None)
+                   d.get("firstnames", ()), load_aliases(a) if a and os.path.exists(a) else None,
+                   load_titled(ti) if ti and os.path.exists(ti) else None)
 
 
 def name_counts(rows: pd.DataFrame) -> pd.DataFrame:

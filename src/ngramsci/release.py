@@ -5,7 +5,7 @@ chains the portrayal stage scored: every singular person chain with score_all, n
 others get portrayal_n = 0 and nulls), and names from post-processing (people() at release time, for every character):
   full_name               the person's name, or null
   name_source             chain: the chain's own « First Last »; article: a family name (« X », « M. X », « Mme X ») named
-                          by the article's one « First X »; family_name: « X » alone, the person it stands for that year
+                          by the article's one « First X »; title: the role before the name (« le général Leclerc »); family_name: « X » alone, the person it stands for that year
   portrayal_n             passages scored (one per sentence mentioning the person, with its context)
   portrayal_pertinent     mean P(the passage says something about the person)
   portrayal_valence       sum w (P(+) - P(-)) / sum w, w = P(pertinent); likewise extremisme, dynamique

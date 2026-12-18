@@ -384,3 +384,30 @@ def test_roles_before_a_name():
         assert strip_title(s) == (s, None)
     assert bare_surname(["le général de Gaulle", "du général de Gaulle"], with_title=True) == ("de Gaulle", False, True)
     assert full_name(["le président Harry Truman"]) == "Harry Truman"
+
+
+def test_titled_aliases():
+    """« le général Leclerc » is not the supermarket's Leclerc named in the same article; « M. Leclerc » still is."""
+    import os
+    from ngramsci.stages import portrayal
+    ti = portrayal.load_titled(os.path.join(os.path.dirname(portrayal.__file__), "..", "..", "..", "data", "titled_aliases.json"))
+    assert portrayal.titled_key("du général Leclerc") == ("general", "leclerc")
+    assert portrayal.titled_key("le président du Conseil") is None and portrayal.titled_key("Leclerc") is None
+    sn = portrayal.Surnames({}, titled=ti)
+    text = ("Paris///Michel-Edouard Leclerc inaugure. Le général Leclerc libéra Paris. M. Leclerc vend. Le rappeur Médine chante. "
+            "Le général Philippe Rondot parle. Le pape François prie. François Martin dort. Le général Mac Arthur. Le juge Leclerc.")
+    P = lambda i, s: (i, s, "PROP", "Singular")
+    ents = _ents(text, [P(0, "Michel-Edouard Leclerc"), P(1, "Le général Leclerc"), P(2, "M. Leclerc"), P(3, "Le rappeur Médine"),
+                        P(4, "Le général Philippe Rondot"), P(5, "Le pape François"), P(6, "François Martin"),
+                        P(7, "Le général Mac Arthur"), P(8, "Le juge Leclerc")])
+    got = {c: (n, s) for c, n, _, s in portrayal.people(text, ents, surnames=sn, year=2015, with_source=True)}
+    assert got == {0: ("Michel-Edouard Leclerc", "chain"), 1: ("Philippe Leclerc de Hauteclocque", "title"),
+                   2: ("Michel-Edouard Leclerc", "article"), 3: ("Médine Zaouiche", "title"), 4: ("Philippe Rondot", "chain"),
+                   5: ("Pape François", "title"), 6: ("François Martin", "chain"), 7: ("Douglas MacArthur", "title"),
+                   8: ("Michel-Edouard Leclerc", "article")}
+    text2 = "Pneus///Garage, 7 avenue du Général Leclerc, Pantin. Le chanteur Renaud revient. Renaud sourit."
+    e2 = _ents(text2, [P(0, "Général Leclerc"), P(1, "Le chanteur Renaud"), P(2, "Renaud")])
+    assert {c: n for c, n, _ in portrayal.people(text2, e2, surnames=sn, year=2015)} == {1: "Renaud", 2: "Renaud"}
+    # a chain mixing « le général Leclerc » with another full name is left to that name
+    ents.loc[ents["COREF"] == 1, "COREF"] = 0
+    assert {c: n for c, n, _ in portrayal.people(text, ents, surnames=sn, year=2015)}[0] == "Michel-Edouard Leclerc"
