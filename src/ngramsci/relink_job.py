@@ -20,6 +20,26 @@ IN = {"mentions": "mentions/shard_{k:05d}.ner.parquet", "entities": "entities/sh
       "windows": "windows_k10/shard_{k:05d}.ner.jsonl.gz", "qwen": "qwen_k10/shard_{k:05d}.ner.jsonl.gz"}
 
 
+KEYS = ["doc_id", "start_token", "end_token"]
+FULL = {"lemonde"}                      # no private board on the hub: the whole files are published
+
+
+def slim(entities, out):
+    """The new chains only (same rows, same order as the published entities): 12% of the size, the account's private
+    storage is limited. with_coref() gives the full table back."""
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    pd.read_parquet(entities, columns=KEYS + ["COREF"]).to_parquet(out, index=False, compression="zstd", compression_level=12)
+    return out
+
+
+def with_coref(old_entities, coref, out):
+    e, c = pd.read_parquet(old_entities), pd.read_parquet(coref)
+    if len(e) != len(c) or not (e[KEYS].astype(str).to_numpy() == c[KEYS].astype(str).to_numpy()).all():
+        raise ValueError(f"{coref}: not the rows of {old_entities}")
+    e["COREF"] = c["COREF"].to_numpy(); os.makedirs(os.path.dirname(out), exist_ok=True)
+    e.to_parquet(out + ".tmp", index=False); os.replace(out + ".tmp", out)
+
+
 def retry(f, what, tries=10):
     for i in range(tries):
         try:
@@ -112,8 +132,13 @@ def run(a):
             print(k, json.dumps(st), flush=True)
         except Exception as e:
             failed.append(k); print(f"shard {k} FAILED: {type(e).__name__}: {str(e)[:300]}", flush=True)
+    ent = "entities" if a.corpus in FULL else "coref"
+    if ent == "coref":
+        for k in range(lo, hi + 1):
+            if k not in failed:
+                slim(os.path.join(dst, f"entities/shard_{k:05d}.parquet"), os.path.join(dst, f"coref/shard_{k:05d}.parquet"))
     ops = [CommitOperationAdd(f"{a.corpus}/{d}/{f}", os.path.join(dst, d, f)) for k in range(lo, hi + 1) if k not in failed
-           for d in ("entities", "characters", "quote_links", "stats")
+           for d in (ent, "characters", "quote_links", "stats")
            for f in (f"shard_{k:05d}.parquet", f"shard_{k:05d}.json") if os.path.exists(os.path.join(dst, d, f))]
     if ops:
         time.sleep(random.uniform(0, a.jitter))
