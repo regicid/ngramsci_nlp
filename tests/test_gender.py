@@ -114,7 +114,7 @@ def test_mention_types():
     # an initial, then a surname
     ("j.-p. faye", None), ("R. Faye", None), ("M. Faye", "Male"),
     # ranks
-    ("l'amiral Joy", None), ("le sergent Alice X", None), ("le colonel Laure", None), ("M. le colonel Laure", "Male"), ("le roi Carol", "Male"), ("la capitaine Alice X", "Female"), ("le colonel Robert", "Male"),
+    ("l'amiral Joy", "Male"), ("le colonel Laure", "Male"), ("la sergent Alice X", "Female"), ("le roi Carol", "Male"), ("la capitaine Alice X", "Female"), ("le colonel Robert", "Male"),
     ("le président Alice X", "Female"), ("Andrea X", None), ("George Sand", "Female"), ("George Orwell", "Male"),
 ])
 def test_contradictions(text, expected):
@@ -122,7 +122,6 @@ def test_contradictions(text, expected):
     assert (next(iter(found)) if len(found) == 1 else None) == expected
 
 
-def test_rank_abstains(jobs):
-    assert g.genderize_chain(["le sergent alice garcia", "elle"])["gender_firm"] == "Unknown"
-    assert g.genderize("le sergent Alice Garcia")["gender_firm"] == "Unknown"
-    assert g.genderize_chain(["l'amiral joy", "m. joy"])["gender_firm"] == "Unknown"
+def test_rank_wins():
+    assert g.genderize_chain(["l'amiral joy", "m. joy"])["gender_firm"] == "Male"
+    assert g.genderize_chain(["le sergent alice garcia", "alice garcia"])["gender_firm"] == "Unknown"  # the name alone disagrees

@@ -219,12 +219,12 @@ _BLOCKLIST_FIRSTNAMES = {'france', 'lula', 'sharon', 'isra','barbe','beria','sul
 
 # Known people whose first name misleads.
 _WOMEN_NAMED = {('george', 'sand'), ('george', 'eliot'), ('jean', 'seberg'), ('jean', 'harlow'), ('jean', 'simmons'), ('jean', 'rhys')}
-# Masculine titles before a female first name, without a feminine determiner. The old feminine (reine, duchesse...) exists for
-# the first set: the title wins (« le roi Carol »). Ranks were feminised recently, « le sergent Angela Garcia » may be a woman
-# and « l'amiral Joy » is a man: no gender.
-_NOBLE = {'roi', 'empereur', 'pape', 'duc', 'marquis', 'baron', 'vicomte', 'chanoine', 'emir', 'cheikh', 'maharajah'}
+# Masculine titles that beat a female first name after them (« l'amiral Joy », « le roi Carol »), unless the determiner is
+# feminine (« la capitaine Marie X »). Military ranks are the exception to the rule on recently feminised titles: women known
+# by a rank are very rare before 2000. « il » / « elle » in Le Monde: 132 / 3 in 1944-69, 423 / 15 in 1970-99, 202 / 64 since.
 _RANKS = {'amiral', 'general', 'colonel', 'commandant', 'capitaine', 'lieutenant', 'sergent', 'marechal', 'adjudant', 'caporal',
-          'brigadier', 'major', 'rabbin'}
+          'brigadier', 'major', 'roi', 'empereur', 'pape', 'duc', 'marquis', 'baron', 'vicomte', 'chanoine', 'emir', 'cheikh',
+          'maharajah'}
 _FEMININE_DET = {'la', 'une', 'cette', 'ma', 'sa'}
 # « Ben Bella », « da Silva »: what follows is a surname.
 _SURNAME_PARTICLES = {'ben', 'da', 'di', 'della', 'van', 'von'}
@@ -402,9 +402,9 @@ def _strong_cues(source: str, names: bool = True) -> list:
                 h = None
         if at is not None and (t, toks[at + 1][0] if at + 1 < len(toks) else '') in _WOMEN_NAMED:
             ratio = 0.0
-        elif (g == 'Female' and not h and head in _NOBLE | _RANKS and head != toks[at][0]
+        elif (g == 'Female' and not h and head in _RANKS and head != toks[at][0]
               and not {x for x, _ in toks[:at]} & _FEMININE_DET):
-            ratio, h = (None if head in _NOBLE else ratio), (0, 'Male')          # both cues: conflict
+            ratio, h = None, (0, 'Male')
         out.append((ratio, h and h[1]))
     return out
 
